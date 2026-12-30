@@ -1,0 +1,207 @@
+# Fatigue Manager — Project Scaffolding Blueprint & Roadmap
+
+> **Status:** Specification Only (No code or config files created yet)  
+> **Purpose:** Blueprint for Phase 0 (scaffolding) and Phases 1–4 (incremental implementation) in Google Antigravity.
+
+---
+
+## 1. Target Repository Structure
+
+When implementation begins, the repository will be scaffolded as a lightweight TypeScript monorepo:
+
+```text
+Fatigue Manager/
+├── AGENTS.md                        # Antigravity project instructions, conventions & verification commands
+├── README.md                        # Project overview & quick start
+├── .env.example                     # Safe local environment defaults (committed)
+├── .gitignore                       # Ignores node_modules, dist, .env, backups/*.dump, Playwright results
+├── package.json                     # Workspace root scripts (build, lint, typecheck, test:unit, test:integration, test:e2e)
+├── pnpm-workspace.yaml              # Declares apps/* and packages/*
+├── tsconfig.base.json               # Shared strict TypeScript compiler options
+├── docker-compose.yml               # Daily local runtime (postgres + api + web on 127.0.0.1:8080, fatigue_pgdata)
+├── docker-compose.test.yml          # Isolated ephemeral verification & E2E stack (-p fatigue-e2e, tmpfs Postgres + built api/web on 127.0.0.1:8081 + Playwright, NFR-11 & NFR-13)
+│
+├── docs/                            # Living architecture & product documentation (created now)
+│   ├── requirements.md
+│   ├── architecture.md
+│   ├── data-model.md
+│   ├── api-and-ai-access.md
+│   ├── ui-flows.md
+│   ├── testing-and-e2e.md
+│   ├── project-scaffolding.md
+│   ├── database-backup.md           # Dedicated database backup & restore process guide (created in Phase 1)
+│   └── adrs/
+│       ├── 001-tech-stack-vite-react-fastify.md
+│       ├── 002-postgres-drizzle-and-sql-views.md
+│       ├── 003-local-only-docker-no-auth.md
+│       ├── 004-ai-accessibility-and-antigravity-maintainability.md
+│       └── 005-containerized-playwright-e2e-testing.md
+│
+├── packages/
+│   └── shared/                      # Shared Zod schemas, DTOs, enums, pure helpers
+│       ├── package.json
+│       ├── tsconfig.json
+│       └── src/
+│           ├── index.ts
+│           ├── enums.ts             # TimeOfDay, ActivityKind, ActivityLogStatus, EventStatus, Theme
+│           ├── schemas/             # fatigue.ts, activity.ts, dailyContext.ts, event.ts, settings.ts, analytics.ts
+│           └── utils/               # locale.ts (Pacific/Auckland & en-NZ constants/formatters), timeOfDay.ts, dates.ts (DST-safe)
+│
+├── apps/
+│   ├── api/                         # Fastify + TypeScript + Drizzle ORM backend
+│   │   ├── Dockerfile               # Multi-stage Node 22 Alpine build (includes tzdata for Pacific/Auckland)
+│   │   ├── package.json
+│   │   ├── tsconfig.json
+│   │   ├── drizzle.config.ts
+│   │   └── src/
+│   │       ├── server.ts            # Fastify bootstrap & graceful shutdown
+│   │       ├── app.ts               # App factory (used by server.ts and Vitest .inject() tests)
+│   │       ├── db/
+│   │       │   ├── client.ts        # Postgres pool + Drizzle instance
+│   │       │   ├── schema.ts        # Drizzle table definitions
+│   │       │   ├── migrate.ts       # Startup view-drop -> Drizzle migration runner -> views.sql applier
+│   │       │   ├── views.sql        # Idempotent SQL views (MVP v_unified_timeline + Phase 4 analytics) & fatigue_readonly grants
+│   │       │   └── migrations/      # Versioned Drizzle SQL table migrations
+│   │       ├── routes/              # health, settings, fatigue, templates, logs, dailyContext, events, timeline, export (+ analytics in Phase 4)
+│   │       ├── services/            # eventConversion, exportCsv, exportJson (+ analytics in Phase 4)
+│   │       └── test/
+│   │           ├── unit/            # Pure Vitest unit tests (no DB)
+│   │           └── integration/     # DB-backed Fastify .inject() integration tests (fatigue_manager_test)
+│   │
+│   └── web/                         # React + Vite + TypeScript + Tailwind SPA
+│       ├── Dockerfile               # Multi-stage Vite build -> Nginx Alpine (+ tzdata)
+│       ├── nginx.conf               # Serves SPA fallback, no-store on index.html (so F5 loads fresh builds), proxies /api/* to http://api:3001
+│       ├── package.json
+│       ├── tsconfig.json
+│       ├── vite.config.ts           # Vite production build config
+│       └── src/
+│           ├── main.tsx
+│           ├── App.tsx              # Router + QueryClientProvider + ThemeProvider
+│           ├── api/                 # Typed fetch wrapper & TanStack Query hooks
+│           ├── components/          # Sidebar, FatiguePicker, ActivityQuickLog, InProgressActivityCard, DailyContextQuickAdd, EmptyState
+│           ├── pages/               # LogPage (/), TodayPage (/today), TimelinePage, LibraryEventsPage, SettingsPage (+ PatternsPage in Phase 4)
+│           └── styles/              # Calm light/dark design tokens
+│
+├── tests/
+│   └── e2e/                         # Containerized Playwright E2E suite (Chromium desktop 1440x900)
+│       ├── Dockerfile               # Pinned mcr.microsoft.com/playwright image matching @playwright/test
+│       ├── package.json             # @playwright/test + pg (for ephemeral test DB reset/seeding)
+│       ├── tsconfig.json
+│       ├── playwright.config.ts     # workers: 1, baseURL http://web, traces/screenshots on failure
+│       ├── fixtures/                # runtimeHygiene fixture, ephemeral DB reset/seed helpers
+│       ├── specs/                   # 01-smoke through 07-settings-and-export (MVP) + 08-patterns-analytics (Phase 4)
+│       ├── test-results/            # Git-ignored host mount for JSON report, traces & failure screenshots
+│       └── playwright-report/       # Git-ignored host mount for HTML test report
+│
+├── infra/
+│   └── postgres/
+│       └── init/
+│           └── 01-create-readonly-role.sh  # Sets DB Pacific/Auckland TZ + creates fatigue_readonly role from env vars with SELECT-only privileges
+│
+├── scripts/
+│   ├── backup-db.ps1                # Runs pg_dump -Fc inside postgres container + docker compose cp -> ./backups/ (binary-safe on Windows PowerShell)
+│   ├── restore-db.ps1               # Stops api, docker compose cp dump -> container, pg_restore --clean --if-exists --no-owner, verifies grants/counts, restarts api
+│   ├── query-readonly.ps1           # Helper wrapper to run read-only SQL via fatigue_readonly
+│   ├── run-integration.ps1          # Starts ephemeral fatigue-e2e postgres (127.0.0.1:5433), runs DB integration tests & tears down -v
+│   └── run-e2e.ps1                  # Runs isolated fatigue-e2e stack (full or targeted spec) & tears down -v
+│
+└── backups/                         # Local git-ignored folder for timestamped Postgres backups
+    └── .gitkeep
+```
+
+---
+
+## 2. Docker Compose Service Specification
+
+| Service | Base Image | Host Binding | Depends On | Key Config |
+|---|---|---|---|---|
+| `postgres` | `postgres:16-alpine` (or `17-alpine`) | Internal only by default (optional `127.0.0.1:5432:5432` profile) | — | Named volume `fatigue_pgdata`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, init script `./infra/postgres/init/01-create-readonly-role.sh` (sets DB `TimeZone = 'Pacific/Auckland'` and creates `fatigue_readonly`), healthcheck `pg_isready` |
+| `api` | `node:22-alpine` (multi-stage + `tzdata`) | Internal `:3001` (proxied by `web` at `/api/*`) | `postgres` (`service_healthy`) | `TZ=Pacific/Auckland`, runs Drizzle migrations + `views.sql` on boot, connects via `fatigue_app`, exposes `/api/v1/health` healthcheck |
+| `web` | `nginx:alpine` (built from `node:22-alpine` + `tzdata`) | `127.0.0.1:8080:80` | `api` (`service_healthy`) | `TZ=Pacific/Auckland`, serves Vite SPA bundle (`<html lang="en-NZ">`) with `no-store` on `index.html` (so pressing `F5` after a rebuild loads fresh assets), proxies `/api/*` and `/api/docs` to `http://api:3001`, explicit Docker `healthcheck` probing `http://127.0.0.1/` |
+
+### Isolated Verification, Preview & E2E Compose Specification (`docker-compose.test.yml`, per NFR-11 & NFR-13)
+Launched strictly under a separate Compose project (`-p fatigue-e2e`) using the **same built production Dockerfiles** so automated E2E runs, experimental migration checks, and optional manual WIP browser previews (`docker compose -p fatigue-e2e -f docker-compose.test.yml up --build web`) never touch `fatigue_pgdata` or collide with `127.0.0.1:8080`:
+
+| Service | Base Image | Host Binding | Depends On | Key Config |
+|---|---|---|---|---|
+| `postgres` | `postgres:16-alpine` (or `17-alpine`) | `127.0.0.1:5433:5432` (loopback-only for `pnpm test:integration`; Playwright/API use internal `:5432`) | — | `tmpfs` storage (ephemeral, **never** mounts `fatigue_pgdata`), DB `fatigue_manager_test`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, same `01-create-readonly-role.sh` init mount, `pg_isready` healthcheck |
+| `api` | Built from `apps/api/Dockerfile` | Internal `:3001` | `postgres` (`service_healthy`) | `TZ=Pacific/Auckland`, production image running startup Drizzle migrations + `views.sql` against `fatigue_manager_test`, `/api/v1/health` healthcheck |
+| `web` | Built from `apps/web/Dockerfile` | `127.0.0.1:8081:80` (always mapped for optional manual preview / debug inspection; Playwright uses internal `:80`) | `api` (`service_healthy`) | `TZ=Pacific/Auckland`, production Nginx + Vite SPA bundle proxying `/api/*` to `api:3001`, explicit Docker `healthcheck` probing `http://127.0.0.1/` |
+| `playwright` | `mcr.microsoft.com/playwright:v<exact>-noble` (`tests/e2e/Dockerfile`) | None | `web` (`service_healthy`) | Chromium desktop `1440×900`, `TZ=Pacific/Auckland`, Playwright `timezoneId: 'Pacific/Auckland'` + `locale: 'en-NZ'`, `ipc: host` or `shm_size: "1gb"`, `E2E_BASE_URL=http://web`, bind mounts for `./tests/e2e/test-results` and `./tests/e2e/playwright-report` |
+
+*(See [Testing & E2E](testing-and-e2e.md) and [ADR-005](adrs/005-containerized-playwright-e2e-testing.md) for full details.)*
+
+### Environment Variables (`.env.example`)
+```dotenv
+# Fixed New Zealand timezone (NZST/NZDT DST-aware, per NFR-12)
+TZ=Pacific/Auckland
+PGTZ=Pacific/Auckland
+
+# PostgreSQL credentials (local-only container)
+POSTGRES_DB=fatigue_manager
+POSTGRES_USER=fatigue_app
+POSTGRES_PASSWORD=local_dev_password_change_if_desired
+POSTGRES_READONLY_USER=fatigue_readonly
+POSTGRES_READONLY_PASSWORD=local_readonly_password
+
+# Local host port (bound strictly to 127.0.0.1)
+WEB_PORT=8080
+
+# API settings
+NODE_ENV=production
+LOG_LEVEL=info
+```
+
+---
+
+## 3. Quality Gates & Antigravity Authoring Conventions
+
+Because Google Antigravity will author and maintain the entire codebase, Phase 0 will establish a root `AGENTS.md` enforcing these verification gates before any task is considered complete:
+
+1. **Strict TypeScript Everywhere:** `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true` (where practical). No unapproved `any`.
+2. **Unified Workspace Commands:**
+   - `pnpm typecheck` — verifies `packages/shared`, `apps/api`, and `apps/web`
+   - `pnpm lint` — ESLint + Prettier formatting checks
+   - `pnpm test:unit` — fast host-side Vitest unit & schema tests (zero DB dependency)
+   - `pnpm test:integration` — DB-backed Vitest + Fastify `.inject()` integration tests against the isolated ephemeral `fatigue_manager_test` PostgreSQL container (`scripts/run-integration.ps1`)
+   - `pnpm build` — full TypeScript + Vite production build
+   - `pnpm test:e2e` — runs the containerized Playwright E2E suite against the isolated `fatigue-e2e` Docker stack (supports passing a spec filter for targeted runs)
+3. **Database Safety Rules:**
+   - All table schema modifications happen via versioned Drizzle migrations (never manual `ALTER TABLE` commands inside running containers). On startup, `apps/api/src/db/migrate.ts` drops managed SQL views (`DROP VIEW IF EXISTS ... CASCADE`) prior to executing pending Drizzle migrations (so PostgreSQL never blocks `ALTER TABLE` migrations on view dependencies), then immediately runs `apps/api/src/db/views.sql` to recreate all views and reapply `SELECT` grants for `fatigue_readonly`.
+   - All Drizzle `DATE` columns MUST remain string-typed (`mode: 'string'`) so `node-postgres` never coerces calendar dates into JavaScript `Date` objects, and every table with `updated_at` uses the shared PostgreSQL `set_updated_at()` `BEFORE UPDATE` trigger.
+   - Any changes to Postgres container configuration, credentials/roles, or `scripts/backup-db.ps1` / `scripts/restore-db.ps1` must keep `docs/database-backup.md` up to date. Backup/restore scripts MUST use in-container `pg_dump`/`pg_restore` + `docker compose cp` (never PowerShell stdout redirection `>`) and stop/start `api` around restores.
+   - All development verification, experimental migration checks, manual WIP previews, and E2E runs MUST execute against `docker-compose.test.yml` (`-p fatigue-e2e`, ephemeral `tmpfs` `fatigue_manager_test`, `127.0.0.1:8081`) and NEVER mount or touch `fatigue_pgdata` (per NFR-13). Only `docker-compose.yml` (`fatigue-manager`, `127.0.0.1:8080`) mounts `fatigue_pgdata`.
+4. **Docker Verification:**
+   - After infrastructure or schema changes, verify `docker compose up --build -d`, check `/api/v1/health`, and verify `fatigue_readonly` query access.
+5. **Tiered Playwright E2E Verification Gate:**
+   - **During feature work:** Run targeted Playwright spec(s) covering the modified feature (`pnpm test:e2e -- <spec>`).
+   - **Before finishing any feature or phase (and whenever explicitly requested):** Run the full Playwright E2E suite (`pnpm test:e2e`) against freshly rebuilt test containers with strict runtime hygiene enabled (zero uncaught console/page errors or unexpected `>= 400` API responses).
+6. **New Zealand Timezone & Locale Discipline (NFR-12):**
+   - Always use `APP_TIMEZONE = 'Pacific/Auckland'` and `APP_LOCALE = 'en-NZ'` from `packages/shared` for date bucketing, time-of-day derivation, and UI formatting. Never use `en-US`, raw UTC date slicing (`toISOString().slice(0, 10)`), or hardcoded `+12`/`+13` offsets.
+
+---
+
+## 4. Phased Implementation Roadmap
+
+Each phase is scoped to be cleanly implementable and testable in focused Antigravity sessions:
+
+### Phase 0: Project Scaffolding & Vertical Slice ("Walking Skeleton")
+- **Deliverables:** Monorepo configs, `AGENTS.md`, `docker-compose.yml` (daily-use stack, `fatigue_pgdata`, `127.0.0.1:8080`), and `docker-compose.test.yml` (`-p fatigue-e2e`, ephemeral `tmpfs` `fatigue_manager_test`, `127.0.0.1:8081`, NFR-11 & NFR-13) with `TZ=Pacific/Auckland`, Alpine `tzdata`, and explicit `web` Docker healthcheck; `packages/shared` NZ timezone/locale constants (`Pacific/Auckland`, `en-NZ`) and DST-safe date/time helpers (with Vitest NZST/NZDT transition tests); `tests/e2e/` containerized Playwright harness (`timezoneId: 'Pacific/Auckland'`, `locale: 'en-NZ'`, strict runtime hygiene fixture + ephemeral DB reset helper + `01-smoke-and-shell.spec.ts`); `scripts/run-integration.ps1` (for `pnpm test:integration` against ephemeral `127.0.0.1:5433/fatigue_manager_test`) and `scripts/run-e2e.ps1` (supporting `-Spec` and `-NoBuild`); Postgres shell init script (`01-create-readonly-role.sh` setting DB `Pacific/Auckland` timezone + creating `fatigue_readonly` from env vars); Drizzle setup with initial migration (`set_updated_at()` trigger + MVP `user_settings` [`theme` only] + `fatigue_entries`) + view-drop → migrate → `views.sql` startup runner; `/api/v1/health` + `/api/v1/openapi.json`; minimal React shell (`<html lang="en-NZ">`) with calm light-mode layout and `no-store` on `index.html` in Nginx so rebuilding containers + pressing `F5` loads fresh builds cleanly; binary-safe `docker compose cp` backup/restore scripts (`scripts/backup-db.ps1` and `scripts/restore-db.ps1` with `api` stop/start).
+- **Exit Criteria:** `docker compose up --build` starts cleanly on `127.0.0.1:8080`; `index.html` serves with `Cache-Control: no-store`; `/api/v1/health` reports DB connected; `fatigue_readonly` executes a read-only `SELECT` and rejects an `INSERT`; `pnpm test:unit` and `pnpm test:integration` pass; `pnpm test:e2e` passes `01-smoke-and-shell.spec.ts` against the isolated `fatigue-e2e` stack (without touching `fatigue_pgdata`) with zero console/page/network errors.
+
+### Phase 1 (MVP): Core Daily Logging (Fatigue Check-Ins, Activity Library/Logs & Daily Context)
+- **Deliverables:** Full schema & API for `fatigue_entries`, `activity_templates` (draining + restorative), `activity_logs` (library + ad-hoc, optional `category` snapshot, instant log + Start/Finish/Discard in-progress tracking with single-active DB constraint), `daily_factor_templates` (reusable non-activity factor labels with soft-archiving), and `daily_context_entries` (strictly single-day non-activity context with no severity rating + idempotent `copy-from-previous-day`). Build the distraction-free default **Log** page (`/`) containing **only** Quick Fatigue Check-In (with 1-click Undo toast and collapsed retroactive date control), segmented Quick Log / Start Activity (with contextual Drain/Recovery 1–5 labels), the calm In-Progress Activity card (start timestamp only, no ticking clock; plus forgotten-activity cue on Finish), and the compact collapsed-by-default **Daily Context** quick-add strip (with `"Copy from yesterday"` shortcut), plus the separate review-only **Today** page (`/today`, Today's Daily Context pills + completed log feed with edit/delete) and the **Activity Library** and **Daily Factors** tabs on `/library`. Add Playwright specs `02-fatigue-checkins.spec.ts`, `03-activities-and-library.spec.ts`, and `04-daily-context.spec.ts`. Author a dedicated database backup & restore process guide (`docs/database-backup.md`, linked from `README.md`) documenting how to run backups, where backup files are stored and copied off-machine, how to verify dumps, and how to restore the database (since Phase 1 is when real daily logging begins).
+- **Exit Criteria:** Default `/` screen contains only quick logging controls (including the collapsed Daily Context quick-add; no feeds/events/banners); user can log multiple fatigue check-ins per day (with 1-click Undo and retroactive dating), manage draining & restorative templates, log instant library or one-off activities, start/finish/discard a single in-progress activity (with editable start/end times and auto-calculated duration on finish), manage reusable daily factors and log/copy single-day non-activity context entries, and review/edit/delete entries on `/today`, with Vitest coverage on all routes; full `pnpm test:e2e` suite (`01`–`04`) passes with persistence verified across page reloads; `docs/database-backup.md` is authored, linked from `README.md`, and its documented backup/restore procedure is verified against the Phase 1 database.
+
+### Phase 2 (MVP): Strictly Single-Day Upcoming Events & Post-Event Conversion
+- **Deliverables:** Full schema & API for strictly single-day `upcoming_events` (`event_date`, `kind`, optional `start_time` & `expected_impact`, no `end_date`) + transactional `POST /api/v1/events/:id/convert`. Build **Upcoming Events** tab, **Today** (`/today`) "Coming Up" preview, and gentle post-event conversion banner/modal triggered strictly after `event_date < today` (confirming `kind` and required actual impact, with optional expected impact comparison — never shown on `/`). Add Playwright spec `05-events-and-conversion.spec.ts`.
+- **Exit Criteria:** Events scheduled for *today* do not prematurely prompt conversion; strictly past single-day events prompt cleanly for conversion on `/today` and `/library` (while `/` stays logging-only); converting atomically logs a completed activity and prevents duplicate conversion; full `pnpm test:e2e` suite (`01`–`05`) passes.
+
+### Phase 3 (MVP Completion): Unified Timeline, Settings, One-Way Export, Backup Verification & AI Read-Only Access
+- **Deliverables:** `v_unified_timeline` (including `daily_context_entries` alongside check-ins, completed activities, and upcoming events) in `views.sql` and `/api/v1/timeline`; **Timeline** page (Day/Week chronological view with day-level Daily Context pills and inline edit/add/delete); **Settings & Data** page (theme toggle, read-only `Pacific/Auckland` / `en-NZ` timezone & locale indicator, one-way **Export JSON / CSV** clearly distinguishing `pg_dump` restore from exports, and backup quick reference pointing to `docs/database-backup.md`); `/api/v1/export/json` & `/api/v1/export/csv` (`fatigue_entries`, `activity_logs`, `daily_context_entries`, `upcoming_events`); Playwright specs `06-timeline.spec.ts` and `07-settings-and-export.spec.ts`; verified `backup-db.ps1` / `restore-db.ps1` (`--no-owner` + `fatigue_readonly` grant verification) full round-trip test (updating `docs/database-backup.md` if anything changed across Phases 2–3); and verified Antigravity ad-hoc read-only SQL/JSON access over collected MVP data.
+- **Exit Criteria:** Full MVP is complete and ready for daily personal data collection; Timeline renders day-level context, check-ins, completed activities, and upcoming events neutrally; full backup → reset volume → restore succeeds with zero data loss and intact `fatigue_readonly` grants; one-way JSON & CSV exports download cleanly (including daily context); Antigravity can query `fatigue_readonly` and `/api/v1/export/json`; full `pnpm test:e2e` suite (`01`–`07`) passes against freshly rebuilt production containers.
+
+### Phase 4 (Post-MVP / Final Phase): Pattern Discovery & Analytics *(Design Deferred Until Real Data Exists)*
+- **Prerequisite Design Pass:** Once sufficient real-world fatigue, activity, and daily context logs have been collected in MVP, review the actual data with Google Antigravity and finalize exact analytical definitions before implementing Phase 4—specifically: rolling baseline window semantics (calendar days vs. logged days), apples-to-apples crash spike formula, canonical template/ad-hoc grouping and same-day deduplication, restorative recovery metric framing (`D+1 − D+0` vs. baseline), confounder-exclusion window semantics for daily context factors (e.g., excluding illness days on day `D` vs. `D..D+3`), and Settings analytical controls (`crashFatigueThreshold`, `crashSpikeDelta`, `baselineWindowDays`).
+- **Deliverables:** Phase 4 Drizzle migration adding finalized analytical preference columns (e.g., `crash_fatigue_threshold`, `crash_spike_delta`, `baseline_window_days`) to `user_settings`; finalized analytical SQL views in `views.sql` (including `v_daily_context_summary` and confounder-aware lag views), `/api/v1/analytics/trends` (with day-level context factor annotations), `/api/v1/analytics/triggers` (with confounder filtering), `daily_summary` CSV dataset, `/patterns` page (trend charts with factor annotations, time-of-day profile, lag analysis with confounder filters), Phase 4 analytical controls in `/settings`, deterministic multi-day E2E fixture seeders, and Playwright spec `08-patterns-analytics.spec.ts`.
+- **Exit Criteria:** All finalized analytical rules (including day-level context annotations and confounder filtering) are verified with deterministic fixture datasets in both Vitest and Playwright UI assertions (`08-patterns-analytics.spec.ts`) and match PostgreSQL view outputs via `fatigue_readonly`; complete `pnpm test:e2e` suite (`01`–`08`) passes against freshly rebuilt production containers.

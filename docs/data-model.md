@@ -1,0 +1,340 @@
+# Fatigue Manager — Data Model & PostgreSQL Schema
+
+> **Status:** Architecture Baseline  
+> **Database:** PostgreSQL 16/17 (managed via Drizzle ORM + SQL migrations)
+
+---
+
+## 1. Modeling Principles
+
+1. **Explicit New Zealand Calendar Dates (`DATE`) + Exact Timestamps (`TIMESTAMPTZ`):**
+   - Per NFR-12, Fatigue Manager runs exclusively in the **New Zealand timezone (`Pacific/Auckland`)**, automatically accounting for daylight saving transitions between **NZST (`UTC+12`)** and **NZDT (`UTC+13`)** via IANA timezone rules (including 23-hour spring-forward and 25-hour fall-back days).
+   - Daily fatigue patterns, timelines, and lag windows (`Day +1`, `+2`, `+3`) are anchored to **New Zealand (`Pacific/Auckland`) calendar days**, not raw 24-hour UTC offsets.
+   - Storing `entry_date DATE` (`fatigue_entries`, `daily_context_entries`) and `activity_date DATE` (`activity_logs`) explicitly (derived using `Pacific/Auckland`, never UTC date slicing or hardcoded `+12`/`+13` offsets) alongside timestamps (`recorded_at` on `fatigue_entries`; optional `started_at` and `ended_at` on `activity_logs`) prevents midnight and DST boundary bugs and makes SQL date arithmetic (`activity_date + INTERVAL '1 day'`) exact and index-friendly across DST transitions.
+   - **Design Decision — `entry_date` Source of Truth vs. `recorded_at` Audit Log (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)):** On `fatigue_entries`, `entry_date` is the **sole source of truth** for which calendar day a check-in belongs to (timeline placement, daily rollups, and Phase 4 analytics). `recorded_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`) serves strictly as an **audit timestamp** recording when the entry was logged. Disagreement between `entry_date` and `(recorded_at AT TIME ZONE 'Pacific/Auckland')::date` on retroactive entries is valid and intentionally preserved (never overwritten on `entry_date` edits) so it remains available for audit inspection or secondary tie-breaking without misrepresenting the check-in's wall-clock time on `entry_date`.
+   - PostgreSQL is configured with `ALTER DATABASE <db> SET timezone TO 'Pacific/Auckland'` (in addition to container `TZ=Pacific/Auckland` and `PGTZ=Pacific/Auckland`) so every client session—including `node-postgres`—evaluates `CURRENT_DATE` and `AT TIME ZONE 'Pacific/Auckland'` in New Zealand local time year-round.
+   - In Drizzle ORM, all `DATE` columns MUST remain string-typed (`mode: 'string'`, returning `YYYY-MM-DD`) so `node-postgres` never coerces calendar dates into JavaScript `Date` objects.
+   - **Automatic `updated_at` Maintenance:** A shared PostgreSQL `BEFORE UPDATE` trigger (`set_updated_at()`) is attached to every table with an `updated_at` column so modification timestamps stay accurate across every update path without relying on manual ORM assignments.
+2. **Snapshot Preservation & In-Progress Lifecycle on Logs and Daily Context:**
+   - `activity_logs` stores `activity_name`, `kind`, and optional `category` directly *in addition to* an optional `activity_template_id` foreign key (`ON DELETE SET NULL`). Likewise, `daily_context_entries` stores `label` directly *in addition to* an optional `factor_template_id` foreign key (`ON DELETE SET NULL`).
+   - This supports one-off ad-hoc entries cleanly (`*_template_id IS NULL`), guarantees that editing or archiving a reusable template never mutates historical facts, and preserves activity `category` data early for category-level pattern discovery (e.g., Cognitive vs. Physical drains) in Phase 4 and ad-hoc SQL queries.
+   - `activity_logs.status` (`in_progress` | `completed`) supports starting an activity with an exact `started_at` timestamp (before `impact_level` or `ended_at` is known) and finishing it later. A partial unique index guarantees at most **one** `in_progress` activity at a time, and SQL timeline/analytical views filter strictly to `status = 'completed'`.
+3. **Strictly Single-Day Events & Daily Context + Expected vs. Actual Separation:**
+   - Per FR-4 and FR-8, both `upcoming_events` (`event_date`) and `daily_context_entries` (`entry_date`) are strictly **single-day** (no `end_date`). Multi-day conditions (such as a multi-day illness) are represented as separate single-day rows—assisted by an idempotent "Copy from yesterday" endpoint for daily context.
+   - `daily_context_entries` intentionally stores no severity/intensity rating or polarity (only `label` and optional `notes`).
+   - `upcoming_events` captures `kind` (`draining` | `restorative`, defaulting to `draining`) and optionally `expected_impact` before the event happens (nullable when anticipated demand is unknown).
+   - Converting an event creates a single `activity_logs` row with the required **actual** `impact_level` (`1–5`), linked via `source_event_id` (enforced unique so one event cannot accidentally be converted twice).
+4. **Shared SQL Views (MVP Timeline + Post-MVP Analytics):**
+   - `v_unified_timeline` is built in MVP (Phase 3) to power chronological inspection and Antigravity exploration.
+   - Analytical views (rolling baselines, crash flags, and Day 0..+3 lag windows) are **deferred to Phase 4 (Post-MVP)** so exact statistical formulas can be finalized after real-world data is collected; both the Fastify API and Google Antigravity's read-only SQL queries will then share those views.
+   - Views are managed via an idempotent startup SQL script (`apps/api/src/db/views.sql`). Before executing pending Drizzle table migrations, the startup migration runner drops managed views (`DROP VIEW IF EXISTS ... CASCADE`) so PostgreSQL never blocks `ALTER TABLE` migrations on view dependencies, then immediately re-runs `views.sql` after migrations to recreate all views in dependency order and reapply `SELECT` grants for `fatigue_readonly`.
+
+---
+
+## 2. Entity-Relationship Diagram
+
+```mermaid
+erDiagram
+    user_settings {
+        smallint id PK "Always 1 (singleton)"
+        text theme "light | dark"
+        timestamptz updated_at
+    }
+
+    fatigue_entries {
+        uuid id PK
+        date entry_date "Source of truth NZ calendar date (Pacific/Auckland)"
+        timestamptz recorded_at "Audit log timestamp (when logged; may differ on retroactive entries)"
+        text time_of_day "morning | afternoon | evening | night"
+        smallint fatigue_level "1 (fresh) to 10 (exhausted)"
+        boolean is_crash_flare "Manual crash/PEM toggle"
+        text notes "Optional"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    activity_templates {
+        uuid id PK
+        text name "Unique per kind among active templates"
+        text kind "draining | restorative"
+        smallint default_impact "Optional: 1 (mild) to 5 (extreme)"
+        text category "Optional grouping"
+        integer default_duration_minutes "Optional"
+        text notes "Optional"
+        timestamptz archived_at "Soft archive"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    upcoming_events {
+        uuid id PK
+        text title
+        date event_date "Strictly single NZ calendar date"
+        time start_time "Optional NZ local time"
+        text kind "draining | restorative (default draining)"
+        smallint expected_impact "Optional: 1 (mild) to 5 (extreme)"
+        uuid activity_template_id FK "Nullable"
+        text status "upcoming | converted | completed_without_log | cancelled"
+        text notes "Optional"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    activity_logs {
+        uuid id PK
+        text status "in_progress | completed (at most 1 in_progress)"
+        date activity_date "NZ calendar date (Pacific/Auckland)"
+        timestamptz started_at "Required when in_progress; optional when completed"
+        timestamptz ended_at "NULL when in_progress; optional >= started_at"
+        text time_of_day "Optional: morning | afternoon | evening | night"
+        uuid activity_template_id FK "Nullable (NULL for ad-hoc)"
+        text activity_name "Snapshot or ad-hoc title"
+        text kind "draining | restorative"
+        text category "Optional snapshot or ad-hoc grouping"
+        smallint impact_level "1-5 when completed; NULL when in_progress"
+        integer duration_minutes "Optional (>0); auto-computed on finish"
+        text notes "Optional"
+        uuid source_event_id FK "Nullable, unique when set"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    daily_factor_templates {
+        uuid id PK
+        text name "Unique among active factor templates"
+        text category "Optional grouping (Health, Stress, etc.)"
+        text notes "Optional"
+        timestamptz archived_at "Soft archive"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    daily_context_entries {
+        uuid id PK
+        date entry_date "Strictly single NZ calendar date"
+        uuid factor_template_id FK "Nullable (NULL for ad-hoc)"
+        text label "Snapshot of factor name or ad-hoc title"
+        text notes "Optional (no rating/severity)"
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    activity_templates ||--o{ activity_logs : "prefills / groups"
+    activity_templates ||--o{ upcoming_events : "optional template"
+    upcoming_events |o--o| activity_logs : "converts into"
+    daily_factor_templates ||--o{ daily_context_entries : "prefills / groups"
+```
+
+---
+
+## 3. Core Tables
+
+### 3.1 `user_settings` (Singleton)
+Stores personal configuration. During MVP (Phases 0–3), `user_settings` stores only `theme`. Analytical crash-detection preference columns (e.g., `crash_fatigue_threshold`, `crash_spike_delta`, `baseline_window_days`) are intentionally **deferred to Phase 4** and will be added via a Phase 4 Drizzle migration once analytical formulas are finalized against real data.
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `SMALLINT` | `PRIMARY KEY DEFAULT 1 CHECK (id = 1)` | Enforces single-row personal settings table. |
+| `theme` | `TEXT` | `NOT NULL DEFAULT 'light' CHECK (theme IN ('light', 'dark'))` | UI theme preference (calm light mode default, optional dark mode). |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Last modified timestamp (maintained by `set_updated_at()` trigger). |
+
+*(Note: Per NFR-12, timezone `Pacific/Auckland` and locale `en-NZ` are fixed application-wide constants rather than mutable user settings.)*
+
+---
+
+### 3.2 `fatigue_entries`
+Stores individual fatigue check-ins (multiple entries per day supported).
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
+| `entry_date` | `DATE` | `NOT NULL` | **Source of truth** New Zealand (`Pacific/Auckland`) calendar date for daily rollups, timeline placement, and analytics. |
+| `recorded_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | **Audit timestamp** recording when the check-in was entered. Intentionally preserved as-is even when `entry_date` is retroactive or later edited (disagreement with `entry_date` is valid; see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)). |
+| `time_of_day` | `TEXT` | `NOT NULL CHECK (IN ('morning','afternoon','evening','night'))` | Auto-derived from `Pacific/Auckland` wall-clock time when logging for today; manually selectable/overridable (especially on retroactive entries). |
+| `fatigue_level` | `SMALLINT` | `NOT NULL CHECK (BETWEEN 1 AND 10)` | `1` = fresh/minimal fatigue, `10` = severe exhaustion. |
+| `is_crash_flare` | `BOOLEAN` | `NOT NULL DEFAULT false` | Explicit user toggle for a crash / PEM flare. |
+| `notes` | `TEXT` | `NULL` | Optional qualitative context. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp (maintained by `set_updated_at()` trigger). |
+
+**Time-of-Day Auto-Tagging Convention (`Pacific/Auckland` Wall-Clock Time, DST-Aware):**
+- `morning`: `05:00 – 11:59`
+- `afternoon`: `12:00 – 16:59`
+- `evening`: `17:00 – 20:59`
+- `night`: `21:00 – 04:59`
+
+**Indexes:**
+- `idx_fatigue_entries_date_recorded ON fatigue_entries (entry_date DESC, recorded_at DESC)`
+- `idx_fatigue_entries_crash ON fatigue_entries (entry_date) WHERE is_crash_flare = true`
+
+---
+
+### 3.3 `activity_templates` (Reusable Activity Library)
+Stores known capacity-draining and restorative activities for fast, consistent logging.
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
+| `name` | `TEXT` | `NOT NULL CHECK (length(trim(name)) > 0)` | Activity display name (e.g., "Grocery shopping", "30-min rest"). |
+| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative'))` | Distinguishes energy drain vs. recovery activity. |
+| `default_impact` | `SMALLINT` | `NULL CHECK (default_impact IS NULL OR default_impact BETWEEN 1 AND 5)` | Optional default impact level (`1` = mild, `5` = very high); nullable when an activity's impact is not yet known. |
+| `category` | `TEXT` | `NULL` | Optional label (e.g., `Physical`, `Cognitive`, `Social`, `Errands`, `Rest`). |
+| `default_duration_minutes` | `INTEGER` | `NULL CHECK (default_duration_minutes > 0)` | Optional typical duration. |
+| `notes` | `TEXT` | `NULL` | Optional template notes. |
+| `archived_at` | `TIMESTAMPTZ` | `NULL` | Non-null hides from quick-pick lists while preserving history. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp. |
+
+**Indexes:**
+- `uq_activity_templates_active_name ON activity_templates (lower(trim(name)), kind) WHERE archived_at IS NULL` (enforces trimmed, case-insensitive `name + kind` uniqueness among active templates; restoring an archived template whose normalized `(name, kind)` conflicts with an active one returns `409 Conflict`)
+- `idx_activity_templates_kind_active ON activity_templates (kind) WHERE archived_at IS NULL`
+
+---
+
+### 3.4 `upcoming_events`
+Stores strictly **single-day** future events with optional expected demand and supports post-event conversion into activity logs. Any event crossing a sleep boundary (multiple calendar days) is represented as separate single-day rows.
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
+| `title` | `TEXT` | `NOT NULL CHECK (length(trim(title)) > 0)` | Event title (e.g., "Dentist appointment", "Family dinner"). |
+| `event_date` | `DATE` | `NOT NULL` | Strictly single New Zealand (`Pacific/Auckland`) calendar date. |
+| `start_time` | `TIME` | `NULL` | Optional New Zealand (`Pacific/Auckland`) local start time. |
+| `kind` | `TEXT` | `NOT NULL DEFAULT 'draining' CHECK (kind IN ('draining', 'restorative'))` | Activity polarity (defaults to `draining`; prefilled from linked template when set). |
+| `expected_impact` | `SMALLINT` | `NULL CHECK (expected_impact IS NULL OR expected_impact BETWEEN 1 AND 5)` | Optional anticipated drain/recovery level (`1–5`); nullable when expected demand is unknown. |
+| `activity_template_id` | `UUID` | `NULL REFERENCES activity_templates(id) ON DELETE SET NULL` | Optional link to a reusable template. |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'upcoming' CHECK (IN ('upcoming','converted','completed_without_log','cancelled'))` | Lifecycle status. |
+| `notes` | `TEXT` | `NULL` | Optional preparation or pacing notes. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp. |
+
+**Indexes:**
+- `idx_upcoming_events_status_date ON upcoming_events (status, event_date ASC)`
+
+---
+
+### 3.5 `activity_logs`
+Stores actual draining and restorative activities performed on a given day, including at most one currently `in_progress` activity started now to be finished later.
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
+| `status` | `TEXT` | `NOT NULL DEFAULT 'completed' CHECK (status IN ('in_progress', 'completed'))` | Lifecycle status (`in_progress` while running; `completed` once finished or logged directly). |
+| `activity_date` | `DATE` | `NOT NULL` | New Zealand (`Pacific/Auckland`) calendar date when the activity took place (derived from `started_at` when started in progress). |
+| `started_at` | `TIMESTAMPTZ` | `NULL` | Exact start timestamp (required when `status = 'in_progress'`; optional for fast date-only completed logging; editable on finish). |
+| `ended_at` | `TIMESTAMPTZ` | `NULL` | Exact finish timestamp (`NULL` while `in_progress`; defaults to `now()` on finish and editable; must satisfy `ended_at >= started_at`). |
+| `time_of_day` | `TEXT` | `NULL CHECK (time_of_day IS NULL OR time_of_day IN ('morning','afternoon','evening','night'))` | Optional time-of-day bucket (auto-derived from `started_at` in `Pacific/Auckland` when available, overridable). |
+| `activity_template_id` | `UUID` | `NULL REFERENCES activity_templates(id) ON DELETE SET NULL` | Null for one-off ad-hoc entries (and cleared to `NULL` if the user overrides `kind` away from the template's polarity, preventing cross-polarity template grouping). |
+| `activity_name` | `TEXT` | `NOT NULL CHECK (length(trim(activity_name)) > 0)` | Copied from template or typed ad-hoc. |
+| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative'))` | `draining` or `restorative`. |
+| `category` | `TEXT` | `NULL` | Optional grouping snapshot (e.g., `Physical`, `Cognitive`, `Social`, `Errands`, `Rest`); prefilled from `activity_templates.category` when set, editable or entered on ad-hoc entries. |
+| `impact_level` | `SMALLINT` | `NULL` | Required actual impact (`1–5`) when `status = 'completed'`; `NULL` while `status = 'in_progress'` (assessed upon finishing). |
+| `duration_minutes` | `INTEGER` | `NULL CHECK (duration_minutes IS NULL OR duration_minutes > 0)` | Optional duration in minutes (`NULL` while `in_progress`; auto-calculated from `ended_at - started_at`, rounded to whole minutes with minimum `1`, when finished or omitted on instant logs with both timestamps; also recalculated on `PATCH` if `started_at`/`ended_at` change without an explicit `duration_minutes` override; manually overridable on finish or edit). |
+| `notes` | `TEXT` | `NULL` | Optional context notes. |
+| `source_event_id` | `UUID` | `NULL REFERENCES upcoming_events(id) ON DELETE SET NULL` | Set when converted from an upcoming event (completed rows only). |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp. |
+
+**Table-Level Check Constraints:**
+- `chk_activity_logs_status_fields`:
+  ```sql
+  CHECK (
+    (status = 'completed' AND impact_level BETWEEN 1 AND 5)
+    OR
+    (status = 'in_progress' AND impact_level IS NULL AND started_at IS NOT NULL AND ended_at IS NULL AND duration_minutes IS NULL AND source_event_id IS NULL)
+  )
+  ```
+- `chk_activity_logs_time_order`:
+  ```sql
+  CHECK (ended_at IS NULL OR (started_at IS NOT NULL AND ended_at >= started_at))
+  ```
+
+**Indexes:**
+- `uq_activity_logs_single_in_progress ON activity_logs ((1)) WHERE status = 'in_progress'` (enforces at most one in-progress activity at any time at the database level)
+- `idx_activity_logs_date_kind ON activity_logs (activity_date DESC, kind) WHERE status = 'completed'`
+- `idx_activity_logs_template_date ON activity_logs (activity_template_id, activity_date DESC) WHERE activity_template_id IS NOT NULL AND status = 'completed'`
+- `uq_activity_logs_source_event ON activity_logs (source_event_id) WHERE source_event_id IS NOT NULL` (prevents converting the same event twice)
+
+---
+
+### 3.6 `daily_factor_templates` (Reusable Daily Factor Library)
+Stores reusable non-activity daily factor labels (e.g., `"Illness"`, `"High stress"`, `"Migraine"`, `"Medication change"`) for fast, consistent day-level context logging (FR-8).
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
+| `name` | `TEXT` | `NOT NULL CHECK (length(trim(name)) > 0)` | Factor display label (e.g., `"Illness"`, `"High stress"`). |
+| `category` | `TEXT` | `NULL` | Optional grouping (e.g., `Health`, `Stress`, `Environment`, `Other`). |
+| `notes` | `TEXT` | `NULL` | Optional template description. |
+| `archived_at` | `TIMESTAMPTZ` | `NULL` | Non-null hides from quick-pick lists while preserving history. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp. |
+
+**Indexes:**
+- `uq_daily_factor_templates_active_name ON daily_factor_templates (lower(trim(name))) WHERE archived_at IS NULL` (prevents accidental duplicate active factor names, including whitespace variants; restoring a colliding archived template returns `409 Conflict`)
+
+---
+
+### 3.7 `daily_context_entries` (Day-Level Non-Activity Context)
+Stores strictly **single-day** non-activity context notes/factors attached to a specific New Zealand calendar date (FR-8). Multiple entries can be logged on the same day; no severity/intensity rating or time-of-day field is stored.
+
+| Column | Type | Constraints / Default | Notes |
+|---|---|---|---|
+| `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
+| `entry_date` | `DATE` | `NOT NULL` | Strictly single New Zealand (`Pacific/Auckland`) calendar date. |
+| `factor_template_id` | `UUID` | `NULL REFERENCES daily_factor_templates(id) ON DELETE SET NULL` | Null for one-off ad-hoc entries. |
+| `label` | `TEXT` | `NOT NULL CHECK (length(trim(label)) > 0)` | Copied from `daily_factor_templates.name` or typed ad-hoc. |
+| `notes` | `TEXT` | `NULL` | Optional qualitative context. |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp. |
+
+**Indexes & Duplicate Policy:**
+- `idx_daily_context_entries_date ON daily_context_entries (entry_date DESC, created_at DESC)`
+- `idx_daily_context_entries_template_date ON daily_context_entries (factor_template_id, entry_date DESC) WHERE factor_template_id IS NOT NULL`
+- Manual logging permits multiple entries per day (including multiple notes under the same factor if desired), while the `copy-from-previous-day` shortcut deduplicates against existing entries on `targetDate` by matching `factor_template_id` **or** `lower(trim(label))`.
+
+---
+
+## 4. SQL Views (MVP Timeline + Post-MVP Analytics)
+
+SQL views are managed via an idempotent startup SQL file (`apps/api/src/db/views.sql`). Before running pending Drizzle table migrations, `apps/api/src/db/migrate.ts` drops managed views (`DROP VIEW IF EXISTS ... CASCADE`) so PostgreSQL never blocks `ALTER TABLE` migrations on view dependencies, then immediately executes `views.sql` after migrations to recreate all views in dependency order and reapply `SELECT` grants for `fatigue_readonly` in one transaction.
+
+### 4.1 MVP View (Phase 3): `v_unified_timeline`
+A clean union view combining:
+- `fatigue_entries` (anchored to `entry_date` as source of truth),
+- **completed** `activity_logs` (`WHERE status = 'completed'`),
+- **active upcoming** single-day `upcoming_events` (`WHERE status = 'upcoming'` — explicitly excluding `converted`, `cancelled`, and `completed_without_log` events so converted events never appear twice and cancelled/dismissed items do not clutter the timeline), and
+- day-level `daily_context_entries`.
+
+Standardized columns:
+- `item_type` (`'fatigue'` | `'activity'` | `'event'` | `'daily_context'`)
+- `item_id` (`UUID`)
+- `item_date` (`DATE` — `entry_date` for check-ins and daily context, `activity_date` for activities, `event_date` for events)
+- `item_time` (`TIMESTAMPTZ`, nullable):
+  - For `fatigue_entries`: `CASE WHEN (recorded_at AT TIME ZONE 'Pacific/Auckland')::date = entry_date THEN recorded_at ELSE NULL END` (so retroactive check-ins whose `recorded_at` audit timestamp falls on a later day never display a misleading clock time on `entry_date`)
+  - For `activity_logs`: `started_at`
+  - For `upcoming_events`: `(event_date + start_time) AT TIME ZONE 'Pacific/Auckland'` when `start_time IS NOT NULL`, else `NULL`
+  - For `daily_context_entries`: `NULL` (day-level)
+- `time_of_day` (`TEXT`, nullable — populated for `fatigue_entries` and `activity_logs`, `NULL` for `event` and `daily_context`; used for intra-day ordering when `item_time IS NULL`)
+- `recorded_at` (`TIMESTAMPTZ` — audit timestamp: `fatigue_entries.recorded_at` for check-ins, `created_at` for other item types; available for audit surfacing or secondary tie-breaking)
+- `title`, `score_or_impact` (`NULL` for `daily_context`), `polarity` (`NULL` for `daily_context`), `category` (`activity_logs.category` for activities, `NULL` for other item types), `is_crash_flare` (`false` for `daily_context`), `notes`.
+
+### 4.2 Post-MVP Analytical Views *(Deferred to Final Phase 4)*
+> **Deferred Design Notice:** Per product scope, automated statistical analysis is **not part of the MVP**. The views below represent a provisional blueprint; exact formulas and grouping rules will be finalized in a dedicated design pass before Phase 4 once real-world data has been collected.
+
+- **`v_daily_fatigue_summary` *(provisional)*:** Aggregates multiple check-ins per `entry_date` (`checkin_count`, `avg_fatigue`, `max_fatigue`, `min_fatigue`, time-of-day averages, `has_manual_crash`).
+- **`v_daily_context_summary` *(provisional)*:** Aggregates `daily_context_entries` per `entry_date` (distinct factor labels, template IDs, entry count) so trend charts can annotate affected days and lag queries can filter out confounding days (e.g., illness).
+- **`v_daily_with_crash_flags` *(provisional)*:** Builds on `v_daily_fatigue_summary` (joined with `v_daily_context_summary`) to compute rolling baselines, crash flags (`is_manual_crash`, `is_threshold_crash`, `is_spike_crash`, `is_crash_day`), and daily context labels. *To finalize before Phase 4:* calendar-day vs. logged-day baseline window semantics and apples-to-apples spike comparison (`avg` vs. rolling `avg`, `max` vs. rolling `max`).
+- **`v_daily_activity_summary` *(provisional)*:** Aggregates daily completed draining and restorative activity counts, impact sums, max impacts, and minutes (`WHERE status = 'completed'`).
+- **`v_activity_lag_window` *(provisional)*:** Pairs completed activities on date `D` with fatigue outcomes and daily context flags on `D`, `D+1`, `D+2`, and `D+3`. *To finalize before Phase 4:* canonical grouping across template renames (`activity_template_id` vs. ad-hoc name), same-day duplicate activity deduplication to distinct activity-days, restorative effectiveness metrics (`D+1 − D+0` vs. non-activity baseline), and exact confounder-exclusion semantics when filtering out flagged daily factors (activity day `D` vs. full `D..D+3` window).
+
+---
+
+## 5. Database Roles & Permissions
+
+To support safe AI accessibility (NFR-9), PostgreSQL defines two roles (provisioned by `infra/postgres/init/01-create-readonly-role.sh` using environment variables):
+
+| Role | Privileges | Consumer |
+|---|---|---|
+| `fatigue_app` (`POSTGRES_USER`) | Full CRUD on application tables, migration privileges during startup (local-only container superuser per ADR-003) | Fastify API container (`apps/api`) |
+| `fatigue_readonly` | `CONNECT`, `USAGE` on `public`, `SELECT` on all tables and views (via `ALTER DEFAULT PRIVILEGES FOR ROLE fatigue_app IN SCHEMA public GRANT SELECT ON TABLES TO fatigue_readonly` plus explicit re-grants in `views.sql`); **no `INSERT`, `UPDATE`, `DELETE`, or DDL** | Google Antigravity ad-hoc analysis (`psql`) & backup/inspection scripts |
