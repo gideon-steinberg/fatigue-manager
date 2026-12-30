@@ -53,3 +53,11 @@ Run these workspace gates before considering any task complete:
 ### Tiered Playwright Cadence
 - **During feature work:** Run targeted spec(s), e.g. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-e2e.ps1 -Spec "01-smoke-and-shell.spec.ts"`.
 - **Before finishing any feature or phase (and on user request):** Run the full `pnpm test:e2e` suite against freshly rebuilt test containers (`--build`) with strict runtime hygiene enabled.
+
+## Git Workflow (Windows / Antigravity)
+
+- **Do not commit or plan commits unless explicitly asked:** Never include `git add`, `git commit`, or `git push` steps in implementation or phase plans, and never commit automatically at the end of a task, stage, or phase. Do not assume a plan or phase boundary is the right place to commit—you may not have the full picture. Leave changes uncommitted in the working tree so the user can validate them (and potentially iterate with follow-up plans) before initiating a commit, typically in a separate thread.
+- **When explicitly asked to run git commands (Windows / PowerShell mechanics):**
+  - **Read vs. write git commands:** Read-only git commands (`git status`, `git log`, `git diff`, `git show`) work normally in the sandbox. Mutating git commands that write to `.git/` (`git add`, `git commit`, `git restore`, `git checkout`, `git reset`, `git tag`, etc.) fail in the Windows sandbox with `fatal: Unable to create '.../.git/index.lock': Permission denied` — run mutating git commands directly with `BypassSandbox: true`.
+  - **Split commands instead of chaining:** Run each mutating git command (`git add ...`, `git commit ...`) as its own standalone command rather than chaining them with `;` or PowerShell `if ($LASTEXITCODE -eq 0)` blocks. Keep follow-up read-only checks (`git status`, `git log`) in a separate sandboxed command.
+  - **Multi-paragraph commit messages in PowerShell 5.1:** Pass separate single-quoted `-m '...'` arguments directly to `git commit` (single quotes in PowerShell are literal and avoid `$` expansion or escaping issues). Do not try to write temporary commit-message files to the Antigravity `scratch/` directory via `write_file` (blocked by system path boundaries) and do not use bash heredocs (`<< 'EOF'`).
