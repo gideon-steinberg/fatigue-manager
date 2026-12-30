@@ -3,15 +3,20 @@ import {
   APP_LOCALE,
   APP_TIMEZONE,
   addCalendarDays,
+  computeDurationMinutes,
   deriveTimeOfDay,
   formatDateHeader,
   formatDateLong,
   formatDateNumeric,
+  formatDateShort,
   formatNumber,
+  formatStartedAtLabel,
   formatTime24h,
   getNzDateString,
   getNzTimeParts,
   getStartOfNzWeek,
+  isoToNzDateAndTime,
+  nzDateAndTimeToIso,
 } from '../../index.js';
 
 describe('New Zealand timezone & locale constants', () => {
@@ -122,10 +127,47 @@ describe('deriveTimeOfDay (Pacific/Auckland wall-clock)', () => {
 describe('en-NZ formatting (day-first, never en-US)', () => {
   it('formats dates day-first and times in 24-hour NZ local time', () => {
     expect(formatDateHeader('2026-12-30')).toBe('Wed, 30 Dec');
+    expect(formatDateShort('2026-12-30')).toBe('30 Dec');
     expect(formatDateLong('2026-12-30')).toBe('30 Dec 2026');
     expect(formatDateNumeric('2026-12-30')).toBe('30/12/2026');
     // 2026-12-30T01:20:00Z is 14:20 NZDT
     expect(formatTime24h('2026-12-30T01:20:00.000Z')).toBe('14:20');
+    expect(formatStartedAtLabel('2026-12-30T01:20:00.000Z', '2026-12-30')).toBe('Started 14:20');
+    expect(formatStartedAtLabel('2026-12-29T01:20:00.000Z', '2026-12-30')).toBe(
+      'Started 29 Dec, 14:20',
+    );
     expect(formatNumber(1234.5)).toBe('1,234.5');
+  });
+});
+
+describe('DST-safe NZ wall-clock conversions & duration calculation', () => {
+  it('round-trips NZDT, NZST, and DST transition times accurately', () => {
+    // NZDT (UTC+13)
+    const nzdtIso = nzDateAndTimeToIso('2026-12-30', '14:20');
+    expect(nzdtIso).toBe('2026-12-30T01:20:00.000Z');
+    expect(isoToNzDateAndTime(nzdtIso)).toEqual({ date: '2026-12-30', time: '14:20' });
+
+    // NZST (UTC+12)
+    const nzstIso = nzDateAndTimeToIso('2026-06-15', '14:20');
+    expect(nzstIso).toBe('2026-06-15T02:20:00.000Z');
+    expect(isoToNzDateAndTime(nzstIso)).toEqual({ date: '2026-06-15', time: '14:20' });
+
+    // Spring-forward day before jump (2026-09-27 01:30 NZST = UTC+12)
+    const preSpringIso = nzDateAndTimeToIso('2026-09-27', '01:30');
+    expect(preSpringIso).toBe('2026-09-26T13:30:00.000Z');
+    expect(isoToNzDateAndTime(preSpringIso)).toEqual({ date: '2026-09-27', time: '01:30' });
+
+    // Spring-forward day after jump (2026-09-27 03:30 NZDT = UTC+13)
+    const postSpringIso = nzDateAndTimeToIso('2026-09-27', '03:30');
+    expect(postSpringIso).toBe('2026-09-26T14:30:00.000Z');
+    expect(isoToNzDateAndTime(postSpringIso)).toEqual({ date: '2026-09-27', time: '03:30' });
+  });
+
+  it('computes rounded duration with minimum 1 minute and rejects reversed ranges', () => {
+    expect(computeDurationMinutes('2026-12-30T01:00:00.000Z', '2026-12-30T01:00:20.000Z')).toBe(1);
+    expect(computeDurationMinutes('2026-12-30T01:00:00.000Z', '2026-12-30T01:45:00.000Z')).toBe(45);
+    expect(() =>
+      computeDurationMinutes('2026-12-30T02:00:00.000Z', '2026-12-30T01:00:00.000Z'),
+    ).toThrow(RangeError);
   });
 });

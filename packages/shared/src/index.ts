@@ -5,3 +5,5 @@ export * from './utils/timeOfDay.js';
 export * from './schemas/common.js';
 export * from './schemas/settings.js';
 export * from './schemas/fatigue.js';
+export * from './schemas/activity.js';
+export * from './schemas/dailyContext.js';

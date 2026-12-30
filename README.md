@@ -2,8 +2,8 @@
 
 A personal, locally hosted desktop web application for logging daily fatigue, capacity-draining and restorative activities, day-level non-activity context (such as illness or stress), and upcoming events—designed for **pattern discovery** (identifying energy drains, recovery helpers, confounding daily factors, and immediate or delayed fatigue crashes).
 
-> **Current Phase:** Phase 0 Complete — Project Scaffolding & Walking Skeleton  
-> Core monorepo (`packages/shared`, `apps/api`, `apps/web`), dual Docker Compose stacks (`docker-compose.yml` + isolated `docker-compose.test.yml`), containerized Playwright E2E harness, and backup/restore scripts are in place.
+> **Current Phase:** Phase 1 Complete — Core Daily Logging (MVP)  
+> Full daily logging for fatigue check-ins, draining/restorative activity library & logs (instant + calm Start/Finish/Discard), and reusable daily factors & single-day daily context is live and verified. See [Phase 1 Completion Report](docs/completion-reports/phase-1-completion-report.md).
 
 ---
 
@@ -12,6 +12,7 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 | Document | Purpose |
 |---|---|
 | [Daily Production Usage Guide](docs/usage-guide.md) | Human-friendly guide to starting, opening, updating, backing up, restoring, and troubleshooting the daily local application. |
+| [Database Backup & Restore Guide](docs/database-backup.md) | Dedicated operational guide for `pg_dump`/`pg_restore` backups, off-machine copies, dump verification, and disaster recovery. |
 | [Requirements](docs/requirements.md) | Finalized functional requirements, non-functional requirements, scale definitions, and scope boundaries. |
 | [System Architecture](docs/architecture.md) | Container topology, local Docker architecture, TypeScript monorepo design, backup/restore strategy, and AI-maintained codebase conventions. |
 | [Data Model](docs/data-model.md) | PostgreSQL entity-relationship diagram (ERD), table definitions, constraints, indexes, and analytical SQL views. |
@@ -26,6 +27,7 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 | Phase | Report | Status |
 |---|---|---|
 | Phase 0 | [Phase 0 Completion Report](docs/completion-reports/phase-0-completion-report.md) | Complete (2026-12-31) |
+| Phase 1 | [Phase 1 Completion Report](docs/completion-reports/phase-1-completion-report.md) | Complete (2026-12-31) |
 
 ### Architecture Decision Records (ADRs)
 

@@ -56,6 +56,12 @@ export const test = base.extend<E2EFixtures>({
       const controller: RuntimeHygieneController = {
         allowStatus: (status: number) => {
           allowedStatuses.add(status);
+          // Chromium automatically logs a console error for any >= 400 fetch response
+          allowedConsolePatterns.push(
+            new RegExp(
+              `Failed to load resource: the server responded with a status of ${status}\\b`,
+            ),
+          );
         },
         allowConsolePattern: (pattern: RegExp) => {
           allowedConsolePatterns.push(pattern);

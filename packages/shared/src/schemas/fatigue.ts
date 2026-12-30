@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { TimeOfDaySchema } from '../enums.js';
-import { IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
+import { BooleanQueryParamSchema, IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
 
 export const FatigueLevelSchema = z
   .number()
@@ -21,6 +21,20 @@ export const FatigueEntrySchema = z.object({
 });
 
 export type FatigueEntry = z.infer<typeof FatigueEntrySchema>;
+
+export const FatigueEntriesResponseSchema = z.object({
+  items: z.array(FatigueEntrySchema),
+});
+
+export type FatigueEntriesResponse = z.infer<typeof FatigueEntriesResponseSchema>;
+
+export const ListFatigueEntriesQuerySchema = z.object({
+  from: IsoDateSchema.optional(),
+  to: IsoDateSchema.optional(),
+  crashOnly: BooleanQueryParamSchema.optional(),
+});
+
+export type ListFatigueEntriesQuery = z.infer<typeof ListFatigueEntriesQuerySchema>;
 
 export const CreateFatigueEntrySchema = z.object({
   fatigueLevel: FatigueLevelSchema,

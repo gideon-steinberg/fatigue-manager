@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Theme } from '@fatigue/shared';
 import { Layout } from './components/Layout';
+import { ToastProvider } from './components/ToastProvider';
 import { LogPage } from './pages/LogPage';
 import { TodayPage } from './pages/TodayPage';
 import { TimelinePage } from './pages/TimelinePage';
@@ -30,16 +31,18 @@ export function AppRoutes() {
   };
 
   return (
-    <Routes>
-      <Route element={<Layout theme={theme} onToggleTheme={toggleTheme} />}>
-        <Route path="/" element={<LogPage />} />
-        <Route path="/today" element={<TodayPage />} />
-        <Route path="/timeline" element={<TimelinePage />} />
-        <Route path="/library" element={<LibraryEventsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Route>
-    </Routes>
+    <ToastProvider>
+      <Routes>
+        <Route element={<Layout theme={theme} onToggleTheme={toggleTheme} />}>
+          <Route path="/" element={<LogPage />} />
+          <Route path="/today" element={<TodayPage />} />
+          <Route path="/timeline" element={<TimelinePage />} />
+          <Route path="/library" element={<LibraryEventsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </ToastProvider>
   );
 }
 

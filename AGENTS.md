@@ -5,6 +5,7 @@ This repository is 100% authored and maintained by Google Antigravity. Before ma
 ## Documentation Map
 
 - `docs/usage-guide.md` — Human-friendly guide to running, updating, backing up, and troubleshooting the daily production app
+- `docs/database-backup.md` — Dedicated database backup & restore process guide (`pg_dump`/`pg_restore`, verification, off-machine copies)
 - `docs/requirements.md` — Finalized functional & non-functional requirements and non-goals
 - `docs/architecture.md` — Container topology, TypeScript monorepo design, backup/restore strategy
 - `docs/data-model.md` — PostgreSQL 18 schema, constraints, indexes, and SQL views

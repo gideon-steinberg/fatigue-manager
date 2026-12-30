@@ -60,7 +60,15 @@ try {
     }
 
     Write-Host "Verifying fatigue_readonly access and row counts..."
-    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $cfg.POSTGRES_READONLY_USER -d $cfg.POSTGRES_DB -c "SELECT 'user_settings' AS table_name, count(*) AS rows FROM user_settings UNION ALL SELECT 'fatigue_entries', count(*) FROM fatigue_entries;"
+    $verifySql = @"
+SELECT 'user_settings' AS table_name, count(*) AS rows FROM user_settings
+UNION ALL SELECT 'fatigue_entries', count(*) FROM fatigue_entries
+UNION ALL SELECT 'activity_templates', count(*) FROM activity_templates
+UNION ALL SELECT 'activity_logs', count(*) FROM activity_logs
+UNION ALL SELECT 'daily_factor_templates', count(*) FROM daily_factor_templates
+UNION ALL SELECT 'daily_context_entries', count(*) FROM daily_context_entries;
+"@
+    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $cfg.POSTGRES_READONLY_USER -d $cfg.POSTGRES_DB -c $verifySql
     if ($LASTEXITCODE -ne 0) {
         throw "Readonly verification query failed"
     }

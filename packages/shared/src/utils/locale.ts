@@ -28,6 +28,12 @@ const dateHeaderFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
   month: 'short',
 });
 
+const dateShortFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
+  timeZone: APP_TIMEZONE,
+  day: 'numeric',
+  month: 'short',
+});
+
 const dateLongFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
   timeZone: APP_TIMEZONE,
   day: 'numeric',
@@ -54,6 +60,11 @@ export function formatDateHeader(input: Date | string): string {
   return dateHeaderFormatter.format(toFormattableDate(input));
 }
 
+/** Formats a date as NZ day-first short date, e.g. "30 Dec". */
+export function formatDateShort(input: Date | string): string {
+  return dateShortFormatter.format(toFormattableDate(input));
+}
+
 /** Formats a date as NZ day-first long date, e.g. "30 Dec 2026". */
 export function formatDateLong(input: Date | string): string {
   return dateLongFormatter.format(toFormattableDate(input));
@@ -67,6 +78,31 @@ export function formatDateNumeric(input: Date | string): string {
 /** Formats a timestamp in 24-hour Pacific/Auckland local time, e.g. "14:20". */
 export function formatTime24h(input: Date | string): string {
   return time24hFormatter.format(toFormattableDate(input));
+}
+
+/**
+ * Formats an in-progress activity start label in Pacific/Auckland time:
+ * - Same NZ calendar day as todayNz: "Started 14:20"
+ * - Earlier/different NZ calendar day: "Started 29 Dec, 14:20"
+ */
+export function formatStartedAtLabel(startedAt: Date | string, todayNz: string): string {
+  const dateObj = toFormattableDate(startedAt);
+  const parts = new Intl.DateTimeFormat(APP_LOCALE, {
+    timeZone: APP_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(dateObj);
+  const year = parts.find((p) => p.type === 'year')?.value ?? '';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '';
+  const startedDateNz = `${year}-${month}-${day}`;
+  const timeStr = formatTime24h(dateObj);
+
+  if (startedDateNz === todayNz) {
+    return `Started ${timeStr}`;
+  }
+  return `Started ${formatDateShort(dateObj)}, ${timeStr}`;
 }
 
 /** Formats a number using the New Zealand locale (en-NZ). */

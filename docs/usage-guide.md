@@ -2,7 +2,7 @@
 
 A plain-language guide to starting, using, updating, and protecting your daily **Fatigue Manager** application on Windows.
 
-> **Current App Status (Phase 0 — Walking Skeleton):** The local production stack (`postgres`, `api`, `web`), desktop UI shell, Light/Dark theme toggle, New Zealand date formatting (`Pacific/Auckland`, `en-NZ`), health checks, read-only SQL access, and database backup/restore scripts are fully working today. Interactive logging screens (fatigue check-ins, activities, daily context, upcoming events, timeline, exports, and pattern analytics) will roll out in Phases 1–4—and every command in this guide stays the same as new features arrive.
+> **Current App Status (Phase 1 — Core Daily Logging):** Daily fatigue check-ins (2-click with Undo and retroactive dating), draining & restorative Activity Library and logging (instant + calm Start/Finish/Discard), reusable Daily Factors & single-day Daily Context (with "Copy from yesterday"), the review-only **Today** screen, and verified database backups/restores are live today. Upcoming events, unified timeline, one-way exports, and pattern analytics roll out in Phases 2–4. See [Database Backup & Restore Guide](database-backup.md) for full backup/restore procedures.
 
 ---
 

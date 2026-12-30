@@ -1,7 +1,7 @@
 # Fatigue Manager — Requirements Specification
 
 > **Status:** Approved Baseline (Discovery Complete)  
-> **Implementation Progress:** Phase 0 Complete ([Completion Report](completion-reports/phase-0-completion-report.md)); Phases 1–4 pending.
+> **Implementation Progress:** Phases 0–1 Complete ([Phase 1 Completion Report](completion-reports/phase-1-completion-report.md)); Phases 2–4 pending.
 
 ---
 

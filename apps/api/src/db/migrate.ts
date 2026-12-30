@@ -24,16 +24,29 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_FOLDER = path.join(__dirname, 'migrations');
 const VIEWS_SQL_PATH = path.join(__dirname, 'views.sql');
 
+const MIGRATION_LOCK_KEY = 42190837;
+
 export async function runMigrations(pool: Pool): Promise<void> {
-  for (const viewName of MANAGED_VIEWS) {
-    await pool.query(`DROP VIEW IF EXISTS "${viewName}" CASCADE;`);
+  const lockClient = await pool.connect();
+  try {
+    await lockClient.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_KEY]);
+
+    for (const viewName of MANAGED_VIEWS) {
+      await lockClient.query(`DROP VIEW IF EXISTS "${viewName}" CASCADE;`);
+    }
+
+    const db = drizzle(pool);
+    await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+
+    const viewsSql = await fs.readFile(VIEWS_SQL_PATH, 'utf8');
+    await lockClient.query(viewsSql);
+  } finally {
+    try {
+      await lockClient.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_KEY]);
+    } finally {
+      lockClient.release();
+    }
   }
-
-  const db = drizzle(pool);
-  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
-
-  const viewsSql = await fs.readFile(VIEWS_SQL_PATH, 'utf8');
-  await pool.query(viewsSql);
 }
 
 const isDirectExecution =

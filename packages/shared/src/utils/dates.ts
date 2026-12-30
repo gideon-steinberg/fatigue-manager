@@ -88,3 +88,60 @@ export function getStartOfNzWeek(dateStr: string): string {
   const daysSinceMonday = (utcDay + 6) % 7;
   return addCalendarDays(dateStr, -daysSinceMonday);
 }
+
+const TIME_24H_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** Converts an ISO timestamp into Pacific/Auckland calendar date (YYYY-MM-DD) and 24h time (HH:mm). */
+export function isoToNzDateAndTime(input: Date | string): { date: string; time: string } {
+  const dateObj = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(dateObj.getTime())) {
+    throw new RangeError(`Invalid timestamp: ${String(input)}`);
+  }
+  const parts = getNzTimeParts(dateObj);
+  return {
+    date: `${String(parts.year).padStart(4, '0')}-${pad2(parts.month)}-${pad2(parts.day)}`,
+    time: `${pad2(parts.hour)}:${pad2(parts.minute)}`,
+  };
+}
+
+/**
+ * Converts a Pacific/Auckland wall-clock date (YYYY-MM-DD) and 24-hour time (HH:mm)
+ * into a UTC ISO-8601 timestamp string using DST-safe two-pass IANA offset resolution.
+ */
+export function nzDateAndTimeToIso(dateStr: string, timeStr: string): string {
+  const { year, month, day } = parseIsoDateStrict(dateStr);
+  const match = TIME_24H_RE.exec(timeStr);
+  if (!match) {
+    throw new RangeError(`Invalid 24-hour time (expected HH:mm): ${timeStr}`);
+  }
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+
+  const targetWallMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+
+  const offsetAt = (ms: number): number => {
+    const p = getNzTimeParts(new Date(ms));
+    const nzWallMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, 0);
+    return nzWallMs - ms;
+  };
+
+  const firstPassMs = targetWallMs - offsetAt(targetWallMs);
+  const finalMs = targetWallMs - offsetAt(firstPassMs);
+  return new Date(finalMs).toISOString();
+}
+
+/**
+ * Computes positive whole-minute duration between startedAt and endedAt (minimum 1 minute).
+ * Throws RangeError if timestamps are invalid or endedAt < startedAt.
+ */
+export function computeDurationMinutes(startedAt: Date | string, endedAt: Date | string): number {
+  const startMs = (startedAt instanceof Date ? startedAt : new Date(startedAt)).getTime();
+  const endMs = (endedAt instanceof Date ? endedAt : new Date(endedAt)).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    throw new RangeError('Invalid start or end timestamp');
+  }
+  if (endMs < startMs) {
+    throw new RangeError('endedAt must be greater than or equal to startedAt');
+  }
+  return Math.max(1, Math.round((endMs - startMs) / 60_000));
+}

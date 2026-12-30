@@ -7,7 +7,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-db-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:unit": "vitest run src/test/unit",
-    "test:integration": "vitest run src/test/integration",
+    "test:integration": "vitest run --fileParallelism=false src/test/integration",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts"
   },

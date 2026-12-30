@@ -8,6 +8,11 @@ import {
   validatorCompiler,
 } from 'fastify-type-provider-zod';
 import type { DbClient } from './db/client.js';
+import { activityLogRoutes } from './routes/activityLogs.js';
+import { activityTemplateRoutes } from './routes/activityTemplates.js';
+import { dailyContextRoutes } from './routes/dailyContext.js';
+import { dailyFactorTemplateRoutes } from './routes/dailyFactorTemplates.js';
+import { fatigueRoutes } from './routes/fatigue.js';
 import { healthRoutes } from './routes/health.js';
 import { buildErrorEnvelope } from './utils/errors.js';
 
@@ -51,6 +56,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   );
 
   await app.register(healthRoutes, { pool: options.dbClient.pool });
+  await app.register(fatigueRoutes, { db: options.dbClient.db });
+  await app.register(activityTemplateRoutes, { db: options.dbClient.db });
+  await app.register(activityLogRoutes, { db: options.dbClient.db });
+  await app.register(dailyFactorTemplateRoutes, { db: options.dbClient.db });
+  await app.register(dailyContextRoutes, { db: options.dbClient.db });
 
   app.setNotFoundHandler((request, reply) => {
     return reply

@@ -8,6 +8,13 @@
       "when": 1767115000000,
       "tag": "0000_phase0_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1767155000000,
+      "tag": "0001_phase1_core_logging",
+      "breakpoints": true
     }
   ]
 }

@@ -9,6 +9,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { Theme } from '@fatigue/shared';
+import { useInProgressActivity } from '../api/hooks';
 
 interface SidebarProps {
   theme: Theme;
@@ -24,6 +25,8 @@ const NAV_ITEMS = [
 ] as const;
 
 export function Sidebar({ theme, onToggleTheme }: SidebarProps) {
+  const { data: inProgressActivity } = useInProgressActivity();
+
   return (
     <aside
       aria-label="Primary navigation"
@@ -58,7 +61,21 @@ export function Sidebar({ theme, onToggleTheme }: SidebarProps) {
               })}
             >
               <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{label}</span>
+              <span className="flex-1">{label}</span>
+              {to === '/' && inProgressActivity && (
+                <span
+                  data-testid="sidebar-in-progress-dot"
+                  title={`In progress: ${inProgressActivity.activityName}`}
+                  aria-label="Activity in progress"
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor:
+                      inProgressActivity.kind === 'draining'
+                        ? 'var(--accent-drain)'
+                        : 'var(--accent-restore)',
+                  }}
+                />
+              )}
             </NavLink>
           ))}
         </nav>

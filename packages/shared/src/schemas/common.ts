@@ -27,6 +27,8 @@ export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
 export const UuidSchema = z.uuid();
 
+export const BooleanQueryParamSchema = z.enum(['true', 'false']);
+
 export const ApiErrorDetailSchema = z.object({
   path: z.string(),
   message: z.string(),

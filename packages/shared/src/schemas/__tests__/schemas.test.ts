@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   ApiErrorEnvelopeSchema,
+  CreateActivityLogSchema,
+  CreateActivityTemplateSchema,
+  CreateDailyContextEntrySchema,
+  CreateDailyFactorTemplateSchema,
   CreateFatigueEntrySchema,
+  FinishActivityLogSchema,
   HealthResponseSchema,
   IsoDateSchema,
+  StartActivityLogSchema,
   UpdateSettingsSchema,
   UserSettingsSchema,
 } from '../../index.js';
@@ -47,5 +53,82 @@ describe('Shared Zod schemas', () => {
         },
       }).success,
     ).toBe(true);
+  });
+
+  it('validates activity template and log schemas including time-order rules', () => {
+    expect(
+      CreateActivityTemplateSchema.safeParse({
+        name: '  Grocery shopping  ',
+        kind: 'draining',
+        defaultImpact: null,
+        category: 'Errands',
+      }).success,
+    ).toBe(true);
+    expect(CreateActivityTemplateSchema.safeParse({ name: '   ', kind: 'draining' }).success).toBe(
+      false,
+    );
+    expect(
+      CreateActivityTemplateSchema.safeParse({
+        name: 'Walk',
+        kind: 'restorative',
+        defaultImpact: 6,
+      }).success,
+    ).toBe(false);
+
+    // Ad-hoc completed log requires name, kind, impactLevel
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Errands',
+        kind: 'draining',
+        impactLevel: 3,
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Errands',
+        kind: 'draining',
+      }).success,
+    ).toBe(false);
+
+    // endedAt without startedAt or endedAt < startedAt must fail
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Errands',
+        kind: 'draining',
+        impactLevel: 3,
+        endedAt: '2026-12-30T02:00:00.000Z',
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Errands',
+        kind: 'draining',
+        impactLevel: 3,
+        startedAt: '2026-12-30T03:00:00.000Z',
+        endedAt: '2026-12-30T02:00:00.000Z',
+      }).success,
+    ).toBe(false);
+
+    // Start activity does not require impactLevel
+    expect(
+      StartActivityLogSchema.safeParse({ activityName: 'Reading', kind: 'restorative' }).success,
+    ).toBe(true);
+
+    // Finish activity requires impactLevel 1-5 and valid time ordering
+    expect(FinishActivityLogSchema.safeParse({ impactLevel: 4 }).success).toBe(true);
+    expect(
+      FinishActivityLogSchema.safeParse({
+        impactLevel: 4,
+        startedAt: '2026-12-30T03:00:00.000Z',
+        endedAt: '2026-12-30T02:00:00.000Z',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates daily factor template and daily context schemas', () => {
+    expect(CreateDailyFactorTemplateSchema.safeParse({ name: 'Illness' }).success).toBe(true);
+    expect(CreateDailyFactorTemplateSchema.safeParse({ name: '  ' }).success).toBe(false);
+    expect(CreateDailyContextEntrySchema.safeParse({ label: 'Head cold' }).success).toBe(true);
+    expect(CreateDailyContextEntrySchema.safeParse({}).success).toBe(false);
   });
 });

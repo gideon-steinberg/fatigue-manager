@@ -44,23 +44,23 @@ test.describe('Phase 0 smoke and application shell', () => {
     ];
 
     for (const route of routes) {
-      await page.getByRole('link', { name: route.link }).click();
+      await page.getByRole('link', { name: route.link, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${route.path === '/' ? '/$' : `${route.path}$`}`));
-      await expect(page.getByRole('heading', { name: route.heading })).toBeVisible();
+      await expect(page.getByRole('heading', { name: route.heading, exact: true })).toBeVisible();
     }
 
     // Verify Settings shows healthy API connection via Nginx /api proxy
-    await page.getByRole('link', { name: 'Settings & Data' }).click();
+    await page.getByRole('link', { name: 'Settings & Data', exact: true }).click();
     await expect(page.getByTestId('api-health-status')).toHaveText('ok (connected)');
 
     // Deep-link reload on /today and /timeline succeeds via Nginx SPA fallback
     await page.goto('/today');
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
 
     await page.goto('/timeline');
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Timeline', exact: true })).toBeVisible();
   });
 
   test('exposes /api/v1/health and /api/v1/openapi.json through Nginx proxy', async ({
