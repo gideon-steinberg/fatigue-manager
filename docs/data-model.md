@@ -1,7 +1,7 @@
 # Fatigue Manager — Data Model & PostgreSQL Schema
 
 > **Status:** Architecture Baseline  
-> **Database:** PostgreSQL 16/17 (managed via Drizzle ORM + SQL migrations)
+> **Database:** PostgreSQL 18 (managed via Drizzle ORM + SQL migrations)
 
 ---
 

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+pnpm-lock.yaml
+backups/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+tests/e2e/node_modules/
+apps/api/src/db/migrations/
+*.md
+

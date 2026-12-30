@@ -11,7 +11,7 @@ Fatigue Manager uses a clean, three-container local architecture orchestrated by
 
 1. **Web UI (`web`)** — A React + TypeScript single-page application (built with Vite) served by Nginx on `http://127.0.0.1:8080`. Nginx also reverse-proxies `/api/*` requests to the API container so the browser interacts with a single origin with zero CORS complexity.
 2. **Backend API (`api`)** — A Fastify + TypeScript REST API providing strict schema validation (Zod), auto-generated OpenAPI 3.1 documentation, analytics endpoints, CSV/JSON export, and database access via Drizzle ORM.
-3. **Database (`postgres`)** — PostgreSQL 16 (or 17) storing all personal logs on a persistent named Docker volume, exposing a dedicated read-only SQL role (`fatigue_readonly`) and analytical views for both the API and ad-hoc Google Antigravity queries.
+3. **Database (`postgres`)** — PostgreSQL 18 storing all personal logs on a persistent named Docker volume, exposing a dedicated read-only SQL role (`fatigue_readonly`) and analytical views for both the API and ad-hoc Google Antigravity queries.
 
 ### Container & Interaction Diagram
 
@@ -24,7 +24,7 @@ flowchart TB
         subgraph ComposeNet["Docker Network: fatigue-net"]
             Web["web container\nNginx + Vite React SPA\n127.0.0.1:8080"]
             Api["api container\nFastify + TypeScript + Drizzle\n(internal :3001, proxied via /api)"]
-            Db[("postgres container\nPostgreSQL 16/17\nApp Role + fatigue_readonly Role\nAnalytical SQL Views")]
+            Db[("postgres container\nPostgreSQL 18\nApp Role + fatigue_readonly Role\nAnalytical SQL Views")]
         end
         PgVol[("Named Volume:\nfatigue_pgdata")]
         BackupDir["Host Directory:\n./backups/"]
@@ -146,7 +146,7 @@ The Docker setup is intentionally minimal—using just **two** Compose files bui
 Because Fatigue Manager stores personal health and energy history inside Docker, protecting against accidental `docker compose down -v` or machine migrations is critical.
 
 ### Three Layers of Data Safety
-1. **Persistent Named Volume (`fatigue_pgdata`):** Normal container rebuilds (`docker compose up --build`) and restarts preserve all PostgreSQL data automatically. Only `docker-compose.yml` (`fatigue-manager`) mounts `fatigue_pgdata`; all development verification, previews, and E2E testing run strictly against the isolated ephemeral `tmpfs` database in `docker-compose.test.yml` (NFR-11, NFR-13).
+1. **Persistent Named Volume (`fatigue_pgdata`):** Normal container rebuilds (`docker compose up --build`) and restarts preserve all PostgreSQL 18 data automatically (mounted at `/var/lib/postgresql` per PostgreSQL 18's versioned `PGDATA` layout). Only `docker-compose.yml` (`fatigue-manager`) mounts `fatigue_pgdata`; all development verification, previews, and E2E testing run strictly against the isolated ephemeral `tmpfs` database (`/var/lib/postgresql`) in `docker-compose.test.yml` (NFR-11, NFR-13).
 2. **Database-Level Backups (`pg_dump` / `pg_restore`) — Authoritative Restore Path:**
    - A documented helper script (`scripts/backup-db.ps1`) runs `pg_dump -Fc -f /tmp/<file>.dump` **inside** the `postgres` container, copies the binary dump out via `docker compose cp` into a git-ignored local `./backups/` folder with an NZ (`Pacific/Auckland`) timestamp, and deletes the temporary container file. *(Never redirect binary `pg_dump` stdout with PowerShell `>` / `Out-File`, as Windows PowerShell 5.1 re-encodes redirected stdout as UTF-16 text and silently corrupts binary `.dump` files.)*
    - A companion `scripts/restore-db.ps1` stops `api` first (`docker compose stop api`, preventing active connection pools from locking or conflicting with schema replacement), copies the selected `.dump` file into the `postgres` container via `docker compose cp`, runs `pg_restore --clean --if-exists --no-owner`, deletes the temporary container file, re-verifies `fatigue_readonly` `SELECT` grants and row counts, and starts `api` again (`docker compose start api`) so migrations/`views.sql` and DB pools re-initialize cleanly.
@@ -161,7 +161,7 @@ Because Fatigue Manager stores personal health and energy history inside Docker,
 
 Since Google Antigravity will author and maintain 100% of the code, the architecture intentionally incorporates guardrails that make AI-driven development reliable across many future sessions:
 
-1. **Repository Context Anchor (`AGENTS.md`):** Planned at repo root to point future sessions directly to this `docs/` suite, commands, and coding conventions.
+1. **Repository Context Anchor (`AGENTS.md`):** Maintained at repo root (established in Phase 0) to point future sessions directly to this `docs/` suite, commands, and coding conventions.
 2. **Single Source of Truth Contracts:** Shared Zod schemas in `packages/shared` guarantee that API routes, database inserts, OpenAPI docs, and React forms stay synchronized at compile time and runtime.
 3. **Deterministic Verification Commands:** Standardized scripts (`typecheck`, `lint`, `test:unit`, `test:integration`, `build`, and containerized `test:e2e`) allow Antigravity to verify changes cleanly across DB-free unit tests, ephemeral-DB API integration tests, and full-stack browser tests (targeted E2E specs during work; full E2E suite before finishing any feature/phase or when requested).
 4. **Database Schema as Code + Versioned Migrations:** Drizzle schema files + SQL migration files ensure schema changes are repeatable, inspectable, and never rely on manual database tweaks.

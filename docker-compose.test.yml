@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    tmpfs:
+      - /var/lib/postgresql
+    environment:
+      TZ: Pacific/Auckland
+      PGTZ: Pacific/Auckland
+      POSTGRES_DB: fatigue_manager_test
+      POSTGRES_USER: fatigue_app
+      POSTGRES_PASSWORD: test_password
+      POSTGRES_READONLY_USER: fatigue_readonly
+      POSTGRES_READONLY_PASSWORD: test_readonly_password
+    ports:
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - fatigue-e2e-net
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fatigue_app -d fatigue_manager_test']
+      interval: 3s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      TZ: Pacific/Auckland
+      NODE_ENV: production
+      LOG_LEVEL: warn
+      PORT: 3001
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: fatigue_manager_test
+      POSTGRES_USER: fatigue_app
+      POSTGRES_PASSWORD: test_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - fatigue-e2e-net
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:3001/api/v1/health || exit 1']
+      interval: 3s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      TZ: Pacific/Auckland
+    ports:
+      - '127.0.0.1:8081:80'
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      fatigue-e2e-net:
+        aliases:
+          - fatigue-web
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1/ || exit 1']
+      interval: 3s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  playwright:
+    build:
+      context: ./tests/e2e
+      dockerfile: Dockerfile
+    shm_size: '1gb'
+    environment:
+      TZ: Pacific/Auckland
+      E2E_BASE_URL: http://fatigue-web
+      DATABASE_URL: postgresql://fatigue_app:test_password@postgres:5432/fatigue_manager_test
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - ./tests/e2e/test-results:/e2e/test-results
+      - ./tests/e2e/playwright-report:/e2e/playwright-report
+      - ./tests/e2e/specs:/e2e/specs:ro
+      - ./tests/e2e/fixtures:/e2e/fixtures:ro
+      - ./tests/e2e/playwright.config.ts:/e2e/playwright.config.ts:ro
+    networks:
+      - fatigue-e2e-net
+
+networks:
+  fatigue-e2e-net:
+    driver: bridge

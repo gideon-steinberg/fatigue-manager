@@ -1,0 +1,84 @@
+name: fatigue-manager
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Pacific/Auckland}
+      PGTZ: ${PGTZ:-Pacific/Auckland}
+      POSTGRES_DB: ${POSTGRES_DB:-fatigue_manager}
+      POSTGRES_USER: ${POSTGRES_USER:-fatigue_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password_change_if_desired}
+      POSTGRES_READONLY_USER: ${POSTGRES_READONLY_USER:-fatigue_readonly}
+      POSTGRES_READONLY_PASSWORD: ${POSTGRES_READONLY_PASSWORD:-local_readonly_password}
+    volumes:
+      - fatigue_pgdata:/var/lib/postgresql
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - fatigue-net
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-fatigue_app} -d ${POSTGRES_DB:-fatigue_manager}',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Pacific/Auckland}
+      NODE_ENV: ${NODE_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PORT: 3001
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-fatigue_manager}
+      POSTGRES_USER: ${POSTGRES_USER:-fatigue_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_password_change_if_desired}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - fatigue-net
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:3001/api/v1/health || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Pacific/Auckland}
+    ports:
+      - '127.0.0.1:${WEB_PORT:-8080}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - fatigue-net
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1/ || exit 1']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+networks:
+  fatigue-net:
+    driver: bridge
+
+volumes:
+  fatigue_pgdata:

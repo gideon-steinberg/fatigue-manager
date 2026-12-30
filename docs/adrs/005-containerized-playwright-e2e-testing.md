@@ -19,7 +19,7 @@ At the same time, the application stores the user's real personal health logs in
 3. **Run Against an Isolated Ephemeral Docker Compose Test Stack** (`docker-compose.test.yml` launched under project name `-p fatigue-e2e`):
    - Builds and runs the real `web` (Nginx + Vite SPA) and `api` (Fastify + Drizzle migrations) containers.
    - Uses an ephemeral/tmpfs PostgreSQL database (`fatigue_manager_test`) that never mounts `fatigue_pgdata`.
-   - Runs on an isolated network (`fatigue-e2e-net`), targeting `http://web` internally while always mapping `127.0.0.1:8081:80` on the test `web` service for optional local debug inspection, guaranteeing zero port or data collisions with the live stack on `127.0.0.1:8080`.
+   - Runs on an isolated network (`fatigue-e2e-net`), targeting `http://fatigue-web` internally (network alias on the `web` service, avoiding Chromium's HSTS auto-upgrade on bare `http://web`) while always mapping `127.0.0.1:8081:80` on the test `web` service for optional local debug inspection, guaranteeing zero port or data collisions with the live stack on `127.0.0.1:8080`.
    - Mounts git-ignored host directories (`tests/e2e/test-results/` and `tests/e2e/playwright-report/`) so Antigravity can directly inspect failure screenshots, traces, and JSON reports.
 4. **Enforce Strict Runtime Hygiene & End-to-End Analytics Verification:**
    - Default Playwright fixture fails any test on uncaught `pageerror`, `console.error`, or unexpected `>= 400` `/api/*` responses (with explicit opt-out for negative tests).

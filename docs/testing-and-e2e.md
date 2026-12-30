@@ -1,7 +1,7 @@
 # Fatigue Manager — Testing Strategy & Playwright E2E Suite
 
-> **Status:** Architecture Baseline  
-> **Phase Deliverable:** Documentation only — no test source code or Compose test files created yet.  
+> **Status:** Architecture Baseline (Phase 0 Harness Implemented & Verified)  
+> **Implementation Progress:** Phase 0 Complete — isolated `fatigue-e2e` Docker stack, containerized Playwright runner, runtime hygiene fixture, and `01-smoke-and-shell.spec.ts` are implemented and passing ([Phase 0 Completion Report](completion-reports/phase-0-completion-report.md)).  
 > **Primary Consumer:** Google Antigravity (automated verification during and after implementation)
 
 ---
@@ -41,14 +41,14 @@ flowchart TB
             PW["playwright container\nmcr.microsoft.com/playwright\nChromium 1440x900"]
             TestWeb["web container\nBuilt Nginx + Vite SPA\n(internal :80, host 127.0.0.1:8081)"]
             TestApi["api container\nBuilt Fastify + Drizzle\n(internal :3001)"]
-            TestDb[("postgres container\nPostgreSQL 16/17 (tmpfs)\nDB: fatigue_manager_test")]
+            TestDb[("postgres container\nPostgreSQL 18 (tmpfs)\nDB: fatigue_manager_test")]
         end
     end
 
     Artifacts["Host Directory (git-ignored):\n./tests/e2e/test-results/\n./tests/e2e/playwright-report/"]
 
     AGY -->|"docker compose -p fatigue-e2e ..."| PW
-    PW -->|"HTTP (http://web)"| TestWeb
+    PW -->|"HTTP (http://fatigue-web)"| TestWeb
     TestWeb -->|"Reverse Proxy (/api/*)"| TestApi
     TestApi -->|"SQL (fatigue_app)"| TestDb
     PW -.->|"Reset & Seed Fixtures\n(fatigue_manager_test only)"| TestDb
@@ -61,7 +61,7 @@ flowchart TB
 2. **Ephemeral PostgreSQL (`tmpfs`):** The test database uses `tmpfs` (or an anonymous ephemeral volume torn down via `docker compose -p fatigue-e2e down -v`) and **never mounts `fatigue_pgdata`**.
 3. **Dedicated Test Database Name (`fatigue_manager_test`) & Loopback Integration Port (`127.0.0.1:5433`):** Test reset/seed helpers (shared by both integration and E2E suites) enforce a runtime assertion that `DATABASE_URL` targets a database name ending in `_test` (refusing to execute otherwise). The ephemeral `postgres` service in `docker-compose.test.yml` binds strictly to `127.0.0.1:5433:5432` so host-side `pnpm test:integration` (Fastify `.inject()`) can connect to `fatigue_manager_test` without touching `fatigue_pgdata` or colliding with default PostgreSQL port `5432`.
 4. **No Destructive Production API Endpoints:** Because the Playwright container runs inside `fatigue-e2e-net`, test fixtures reset and seed the ephemeral test database directly via PostgreSQL (or create data through standard `/api/v1/*` endpoints) without adding any test-only wipe/reset endpoints to `apps/api`.
-5. **Dedicated Host Debug / Preview Port (`127.0.0.1:8081`):** Inside the test network, Playwright targets `http://web` directly. The test `web` service always maps `127.0.0.1:8081:80` so manual browser inspection or WIP previews are always available without conflicting with `127.0.0.1:8080` or touching `fatigue_pgdata`.
+5. **Dedicated Host Debug / Preview Port (`127.0.0.1:8081`):** Inside the test network, Playwright targets `http://fatigue-web` (a Docker network alias on the `web` service, avoiding Chromium's automatic HTTPS upgrade on bare `http://web`). The test `web` service always maps `127.0.0.1:8081:80` so manual browser inspection or WIP previews are always available without conflicting with `127.0.0.1:8080` or touching `fatigue_pgdata`.
 6. **Production-Parity Containers:** The E2E stack runs the **built production Dockerfiles** for `web` (Nginx + Vite bundle, with an explicit Docker `healthcheck` probing `http://127.0.0.1/`) and `api` (compiled Fastify + startup Drizzle migrations + `views.sql` + `01-create-readonly-role.sh`), validating Nginx SPA routing, `/api/*` proxying, and database migrations on every run.
 
 ---
@@ -77,7 +77,7 @@ Playwright executes entirely inside a dedicated Docker container (`tests/e2e/Doc
 | **Shared Memory** | `ipc: host` or `shm_size: "1gb"` on the `playwright` service | Prevents Chromium tab crashes caused by Docker's default 64 MB `/dev/shm` limit. |
 | **Parallelism** | `workers: 1`, `fullyParallel: false` | Single-user app with singleton `user_settings` and shared test DB; sequential execution eliminates cross-test database races while staying fast. |
 | **Retries** | `retries: 0` locally (or max `1` only if explicitly enabled) | Surfacing flakes immediately prevents masking race conditions in an AI-maintained codebase. |
-| **Base URL** | `http://web` (injected via `E2E_BASE_URL`) | Talks directly to Nginx over `fatigue-e2e-net`, verifying SPA fallback and `/api/*` proxy rules. |
+| **Base URL** | `http://fatigue-web` (injected via `E2E_BASE_URL`) | Talks directly to Nginx over `fatigue-e2e-net` via the `fatigue-web` network alias on `web` (avoiding Chromium HSTS auto-upgrade on bare `http://web`), verifying SPA fallback and `/api/*` proxy rules. |
 | **Timezone & Locale** | Fixed `TZ=Pacific/Auckland` on all test containers + Playwright context `timezoneId: 'Pacific/Auckland'` and `locale: 'en-NZ'` | Matches NFR-12 (New Zealand timezone with automatic NZST/NZDT daylight saving rules and `en-NZ` locale — never `en-US`); keeps calendar-date bucketing, day-first date rendering, and time-of-day assertions deterministic regardless of container UTC defaults. |
 | **Reporters & Failure Artifacts** | `list` + `json` (`test-results/results.json`) + `html` (`playwright-report/`); `trace: "retain-on-failure"`, `screenshot: "only-on-failure"`, `video: "retain-on-failure"` | Mounted back to the host via bind volumes so Antigravity can read structured JSON results and inspect failure screenshots/traces directly. |
 
@@ -121,7 +121,7 @@ Each implementation phase adds its corresponding Playwright specs to `tests/e2e/
 
 | Spec File | Phase | Requirements Covered | Core Assertions |
 |---|---|---|---|
-| `01-smoke-and-shell.spec.ts` | **Phase 0** | NFR-2, NFR-3, NFR-5, NFR-8, NFR-11, NFR-12, NFR-13, FR-7 | App loads at `/` (the logging-only **Log** screen) with no login gate, showing only quick logging controls (including the collapsed-by-default Daily Context toggle; no log feeds, upcoming events, or banners); `<html lang="en-NZ">` is set and visible dates render in `en-NZ` day-first format (never `en-US` month-first); sidebar navigation works across all MVP routes (`/`, `/today`, `/timeline`, `/library`, `/settings`, plus `/patterns` once added in Phase 4); SPA deep-link reload (e.g., `/today`, `/timeline`) succeeds via Nginx fallback; `/` (`index.html`) returns `Cache-Control: no-store` so `F5` after a rebuild fetches fresh assets; `/api/v1/health` returns `{ status: "ok", db: "connected" }`; `/api/v1/openapi.json` returns valid OpenAPI JSON; strict runtime hygiene passes. |
+| `01-smoke-and-shell.spec.ts` | **Phase 0 (✅ Implemented)** | NFR-2, NFR-3, NFR-5, NFR-8, NFR-11, NFR-12, NFR-13, FR-7 | App loads at `/` (the logging-only **Log** screen) with no login gate, showing only quick logging controls (including the collapsed-by-default Daily Context toggle; no log feeds, upcoming events, or banners); `<html lang="en-NZ">` is set and visible dates render in `en-NZ` day-first format (never `en-US` month-first); sidebar navigation works across all MVP routes (`/`, `/today`, `/timeline`, `/library`, `/settings`, plus `/patterns` once added in Phase 4); SPA deep-link reload (e.g., `/today`, `/timeline`) succeeds via Nginx fallback; `/` (`index.html`) returns `Cache-Control: no-store` so `F5` after a rebuild fetches fresh assets; `/api/v1/health` returns `{ status: "ok", db: "connected" }`; `/api/v1/openapi.json` returns valid OpenAPI JSON; strict runtime hygiene passes. |
 | `02-fatigue-checkins.spec.ts` | **Phase 1 (MVP)** | FR-1, FR-7, NFR-8, NFR-12 | 2-click fatigue check-in on `/` (pick level `1–10` → Save) without typing; 1-click **Undo** on the save confirmation toast removes an accidental check-in; retroactive check-in via collapsed date control (verifying `entry_date` is the source of truth while `recorded_at` audit timestamp validly disagrees without displaying a wrong-day clock time); multiple check-ins on the same `Pacific/Auckland` calendar day with auto-derived & manually overridden `timeOfDay`; toggling `isCrashFlare` + optional notes; verify check-ins appear on `/today` (Today's log feed) with edit and delete; persistence verified across full page reload. |
 | `03-activities-and-library.spec.ts` | **Phase 1 (MVP)** | FR-2, FR-3, FR-7 | Create draining and restorative templates in Activity Library (both with and without `defaultImpact`, including optional `category`); duplicate active `(name, kind)` rejected gracefully (`409 Conflict`, including whitespace variants), while same name across opposite polarities is allowed; restoring an archived template whose `(name, kind)` collides with an active one returns `409 Conflict`; instant quick-log from `/` using template with impact/duration/category override (and require selecting `impactLevel` 1–5 when template has no `defaultImpact`); log ad-hoc one-off activity with optional `category` (plus optional save-to-library); **Start & Finish Later flow:** start an activity on `/` without impact level → verify calm `"Started HH:mm"` display (no ticking clock) and persistence across reload → attempting to start a second activity prompts to finish or discard the active one (API returns `409 Conflict`) → finish with editable `startedAt`/`endedAt`, auto-calculated duration, optional `category`, and required `impactLevel` (`1–5`) → appears on `/today` and persists across reload; verify discarding an in-progress activity removes it cleanly without appearing in `/today`; edit/archive and restore template while confirming historical log snapshots (including `category`) remain intact after reload. |
 | `04-daily-context.spec.ts` | **Phase 1 (MVP)** | FR-7, FR-8, NFR-8, NFR-12 | Daily Context quick-add is collapsed by default on `/`; create reusable factor templates (e.g., `Illness`, `High stress`) in the **Daily Factors** tab on `/library` and verify duplicate active names (and colliding restores) are rejected gracefully (`409 Conflict`); expand quick-add on `/` to log multiple single-day entries (reusable factor + one-off label with optional `"Also save as reusable factor"` and notes, no rating required), verifying 1-click **Undo** toast and retroactive dating; verify day-level pills appear on `/today` with edit/delete and persist across reload; verify **"Copy from yesterday"** shortcut copies yesterday's factors to today idempotently without duplicating already-present factors (across both templated and ad-hoc entries); archive and restore a factor template while confirming historical daily context entries remain intact. |
@@ -136,7 +136,7 @@ Each implementation phase adds its corresponding Playwright specs to `tests/e2e/
 
 ### 7.1 Tiered Verification Cadence
 
-Antigravity follows a **tiered E2E verification cadence** (documented in `AGENTS.md` once Phase 0 is scaffolded):
+Antigravity follows a **tiered E2E verification cadence** (documented in root `AGENTS.md`):
 
 1. **During Feature Implementation (Targeted Runs):**
    - After modifying a specific screen, route, or migration, run the targeted Playwright spec(s) covering the affected area (e.g., `05-events-and-conversion.spec.ts`) for fast feedback (supporting `-NoBuild` when only spec files changed).
@@ -145,7 +145,7 @@ Antigravity follows a **tiered E2E verification cadence** (documented in `AGENTS
 3. **On Explicit User Request:**
    - Run the **entire Playwright E2E suite** whenever the user asks to validate the application end-to-end.
 
-### 7.2 Standard Commands (Planned for Phase 0)
+### 7.2 Standard Commands
 
 Two helper scripts (`scripts/run-integration.ps1` and `scripts/run-e2e.ps1`) and root `package.json` scripts keep unit (no-DB), integration (DB), and E2E testing clearly separated:
 
@@ -153,7 +153,7 @@ Two helper scripts (`scripts/run-integration.ps1` and `scripts/run-e2e.ps1`) and
   ```powershell
   pnpm test:unit
   ```
-- **API & DB integration tests (ephemeral `tmpfs` PostgreSQL `fatigue_manager_test` on `127.0.0.1:5433`, torn down cleanly after run):**
+- **API & DB integration tests (ephemeral `tmpfs` PostgreSQL 18 `fatigue_manager_test` on `127.0.0.1:5433`, torn down cleanly after run):**
   ```powershell
   pnpm test:integration
   # Underlying flow (scripts/run-integration.ps1):
@@ -165,14 +165,14 @@ Two helper scripts (`scripts/run-integration.ps1` and `scripts/run-e2e.ps1`) and
   ```powershell
   pnpm test:e2e
   # Underlying flow (scripts/run-e2e.ps1):
-  # 1. docker compose -p fatigue-e2e -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from playwright
-  # 2. docker compose -p fatigue-e2e -f docker-compose.test.yml down -v
+  # 1. docker compose -p fatigue-e2e -f docker-compose.test.yml up -d --wait --build web
+  # 2. docker compose -p fatigue-e2e -f docker-compose.test.yml build playwright
+  # 3. docker compose -p fatigue-e2e -f docker-compose.test.yml run --rm playwright npx playwright test
+  # 4. docker compose -p fatigue-e2e -f docker-compose.test.yml down -v (in finally block)
   ```
 - **Targeted E2E run (single spec or fast `-NoBuild` iteration during active development):**
   ```powershell
-  pnpm test:e2e -- tests/e2e/specs/02-fatigue-checkins.spec.ts
-  # or via script:
-  .\scripts\run-e2e.ps1 -Spec "02-fatigue-checkins.spec.ts" -NoBuild
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-e2e.ps1 -Spec "01-smoke-and-shell.spec.ts" -NoBuild
   ```
 
 ### 7.3 Failure Diagnostics for Antigravity

@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Local environment overrides
+.env
+.env.local
+
+# Database backups (keep directory via .gitkeep)
+backups/*.dump
+backups/*.sql
+
+# Playwright artifacts
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+tests/e2e/node_modules/
+
+# Test & coverage outputs
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

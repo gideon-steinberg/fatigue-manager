@@ -2,8 +2,8 @@
 
 A personal, locally hosted desktop web application for logging daily fatigue, capacity-draining and restorative activities, day-level non-activity context (such as illness or stress), and upcoming events—designed for **pattern discovery** (identifying energy drains, recovery helpers, confounding daily factors, and immediate or delayed fatigue crashes).
 
-> **Current Phase:** Architecture & Scaffolding Documentation  
-> No application source code or runtime configuration files have been generated yet. This repository currently contains the complete design and scaffolding blueprint for implementation in Google Antigravity.
+> **Current Phase:** Phase 0 Complete — Project Scaffolding & Walking Skeleton  
+> Core monorepo (`packages/shared`, `apps/api`, `apps/web`), dual Docker Compose stacks (`docker-compose.yml` + isolated `docker-compose.test.yml`), containerized Playwright E2E harness, and backup/restore scripts are in place.
 
 ---
 
@@ -11,6 +11,7 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 
 | Document | Purpose |
 |---|---|
+| [Daily Production Usage Guide](docs/usage-guide.md) | Human-friendly guide to starting, opening, updating, backing up, restoring, and troubleshooting the daily local application. |
 | [Requirements](docs/requirements.md) | Finalized functional requirements, non-functional requirements, scale definitions, and scope boundaries. |
 | [System Architecture](docs/architecture.md) | Container topology, local Docker architecture, TypeScript monorepo design, backup/restore strategy, and AI-maintained codebase conventions. |
 | [Data Model](docs/data-model.md) | PostgreSQL entity-relationship diagram (ERD), table definitions, constraints, indexes, and analytical SQL views. |
@@ -18,6 +19,13 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 | [UI & User Flows](docs/ui-flows.md) | Low-cognitive-load UX principles, calm light-mode design direction, screen inventory, and key user journeys. |
 | [Testing & Playwright E2E](docs/testing-and-e2e.md) | Isolated ephemeral Docker test stack, containerized Playwright runner (Chromium desktop), strict runtime hygiene, E2E test suite spec, and Antigravity verification cadence. |
 | [Project Scaffolding & Roadmap](docs/project-scaffolding.md) | Target folder layout, Docker service specifications, quality gates, and phased implementation plan. |
+| [Completion Reports](docs/completion-reports/phase-0-completion-report.md) | Phase-by-phase implementation completion reports, verification evidence, and documented deviations from the original design. |
+
+### Completion Reports
+
+| Phase | Report | Status |
+|---|---|---|
+| Phase 0 | [Phase 0 Completion Report](docs/completion-reports/phase-0-completion-report.md) | Complete (2026-12-31) |
 
 ### Architecture Decision Records (ADRs)
 

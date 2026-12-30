@@ -1,7 +1,7 @@
 # Fatigue Manager — Requirements Specification
 
 > **Status:** Approved Baseline (Discovery Complete)  
-> **Phase Deliverable:** Documentation only — no implementation code or runtime config files yet.
+> **Implementation Progress:** Phase 0 Complete ([Completion Report](completion-reports/phase-0-completion-report.md)); Phases 1–4 pending.
 
 ---
 

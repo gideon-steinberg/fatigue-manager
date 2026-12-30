@@ -1,0 +1,25 @@
+{
+  "name": "fatigue-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.31.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test:unit": "pnpm --filter @fatigue/shared test:unit && pnpm --filter @fatigue/api test:unit && pnpm --filter @fatigue/web test:unit",
+    "test:integration": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-integration.ps1",
+    "build": "pnpm --filter @fatigue/shared build && pnpm --filter @fatigue/api build && pnpm --filter @fatigue/web build",
+    "test:e2e": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-e2e.ps1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.0",
+    "eslint": "^9.25.0",
+    "eslint-config-prettier": "^10.1.2",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0"
+  }
+}

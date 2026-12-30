@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+.git
+.env
+.env.local
+backups/*.dump
+tests/e2e/test-results
+tests/e2e/playwright-report
+coverage
+*.tsbuildinfo

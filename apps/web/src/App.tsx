@@ -1,0 +1,54 @@
+import { useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Theme } from '@fatigue/shared';
+import { Layout } from './components/Layout';
+import { LogPage } from './pages/LogPage';
+import { TodayPage } from './pages/TodayPage';
+import { TimelinePage } from './pages/TimelinePage';
+import { LibraryEventsPage } from './pages/LibraryEventsPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+export function AppRoutes() {
+  const [theme, setTheme] = useState<Theme>('light');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  };
+
+  return (
+    <Routes>
+      <Route element={<Layout theme={theme} onToggleTheme={toggleTheme} />}>
+        <Route path="/" element={<LogPage />} />
+        <Route path="/today" element={<TodayPage />} />
+        <Route path="/timeline" element={<TimelinePage />} />
+        <Route path="/library" element={<LibraryEventsPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </QueryClientProvider>
+  );
+}

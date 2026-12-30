@@ -1,7 +1,7 @@
 # Fatigue Manager — Project Scaffolding Blueprint & Roadmap
 
-> **Status:** Specification Only (No code or config files created yet)  
-> **Purpose:** Blueprint for Phase 0 (scaffolding) and Phases 1–4 (incremental implementation) in Google Antigravity.
+> **Status:** Phase 0 Complete — Ready for Phase 1 (Core Daily Logging)  
+> **Purpose:** Living blueprint for the implemented Phase 0 foundation and Phases 1–4 incremental roadmap in Google Antigravity. See [Phase 0 Completion Report](completion-reports/phase-0-completion-report.md) for verified deliverables and deviations.
 
 ---
 
@@ -13,15 +13,19 @@ When implementation begins, the repository will be scaffolded as a lightweight T
 Fatigue Manager/
 ├── AGENTS.md                        # Antigravity project instructions, conventions & verification commands
 ├── README.md                        # Project overview & quick start
+├── .dockerignore                    # Excludes host node_modules, dist, .env, backups, test artifacts from Docker builds
 ├── .env.example                     # Safe local environment defaults (committed)
+├── .gitattributes                   # Enforces LF line endings for .sh, .sql, .conf across Windows/Linux
 ├── .gitignore                       # Ignores node_modules, dist, .env, backups/*.dump, Playwright results
+├── .prettierrc                      # Shared Prettier formatting rules (+ .prettierignore)
+├── eslint.config.mjs                # Unified ESLint flat config across workspace packages
 ├── package.json                     # Workspace root scripts (build, lint, typecheck, test:unit, test:integration, test:e2e)
-├── pnpm-workspace.yaml              # Declares apps/* and packages/*
+├── pnpm-workspace.yaml              # Declares apps/* and packages/* + pnpm 12 allowBuilds (esbuild)
 ├── tsconfig.base.json               # Shared strict TypeScript compiler options
 ├── docker-compose.yml               # Daily local runtime (postgres + api + web on 127.0.0.1:8080, fatigue_pgdata)
 ├── docker-compose.test.yml          # Isolated ephemeral verification & E2E stack (-p fatigue-e2e, tmpfs Postgres + built api/web on 127.0.0.1:8081 + Playwright, NFR-11 & NFR-13)
 │
-├── docs/                            # Living architecture & product documentation (created now)
+├── docs/                            # Living architecture & product documentation
 │   ├── requirements.md
 │   ├── architecture.md
 │   ├── data-model.md
@@ -30,6 +34,8 @@ Fatigue Manager/
 │   ├── testing-and-e2e.md
 │   ├── project-scaffolding.md
 │   ├── database-backup.md           # Dedicated database backup & restore process guide (created in Phase 1)
+│   ├── completion-reports/          # Per-phase implementation completion reports & design deviations
+│   │   └── phase-0-completion-report.md
 │   └── adrs/
 │       ├── 001-tech-stack-vite-react-fastify.md
 │       ├── 002-postgres-drizzle-and-sql-views.md
@@ -53,6 +59,8 @@ Fatigue Manager/
 │   │   ├── package.json
 │   │   ├── tsconfig.json
 │   │   ├── drizzle.config.ts
+│   │   ├── scripts/
+│   │   │   └── copy-db-assets.mjs   # Copies migrations/ and views.sql into dist/db/ on build
 │   │   └── src/
 │   │       ├── server.ts            # Fastify bootstrap & graceful shutdown
 │   │       ├── app.ts               # App factory (used by server.ts and Vitest .inject() tests)
@@ -87,7 +95,7 @@ Fatigue Manager/
 │       ├── Dockerfile               # Pinned mcr.microsoft.com/playwright image matching @playwright/test
 │       ├── package.json             # @playwright/test + pg (for ephemeral test DB reset/seeding)
 │       ├── tsconfig.json
-│       ├── playwright.config.ts     # workers: 1, baseURL http://web, traces/screenshots on failure
+│       ├── playwright.config.ts     # workers: 1, baseURL http://fatigue-web, traces/screenshots on failure
 │       ├── fixtures/                # runtimeHygiene fixture, ephemeral DB reset/seed helpers
 │       ├── specs/                   # 01-smoke through 07-settings-and-export (MVP) + 08-patterns-analytics (Phase 4)
 │       ├── test-results/            # Git-ignored host mount for JSON report, traces & failure screenshots
@@ -115,7 +123,7 @@ Fatigue Manager/
 
 | Service | Base Image | Host Binding | Depends On | Key Config |
 |---|---|---|---|---|
-| `postgres` | `postgres:16-alpine` (or `17-alpine`) | Internal only by default (optional `127.0.0.1:5432:5432` profile) | — | Named volume `fatigue_pgdata`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, init script `./infra/postgres/init/01-create-readonly-role.sh` (sets DB `TimeZone = 'Pacific/Auckland'` and creates `fatigue_readonly`), healthcheck `pg_isready` |
+| `postgres` | `postgres:18-alpine` | Internal only by default (optional `127.0.0.1:5432:5432` profile) | — | Named volume `fatigue_pgdata:/var/lib/postgresql`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, init script `./infra/postgres/init/01-create-readonly-role.sh` (sets DB `TimeZone = 'Pacific/Auckland'` and creates `fatigue_readonly`), healthcheck `pg_isready` |
 | `api` | `node:22-alpine` (multi-stage + `tzdata`) | Internal `:3001` (proxied by `web` at `/api/*`) | `postgres` (`service_healthy`) | `TZ=Pacific/Auckland`, runs Drizzle migrations + `views.sql` on boot, connects via `fatigue_app`, exposes `/api/v1/health` healthcheck |
 | `web` | `nginx:alpine` (built from `node:22-alpine` + `tzdata`) | `127.0.0.1:8080:80` | `api` (`service_healthy`) | `TZ=Pacific/Auckland`, serves Vite SPA bundle (`<html lang="en-NZ">`) with `no-store` on `index.html` (so pressing `F5` after a rebuild loads fresh assets), proxies `/api/*` and `/api/docs` to `http://api:3001`, explicit Docker `healthcheck` probing `http://127.0.0.1/` |
 
@@ -124,10 +132,10 @@ Launched strictly under a separate Compose project (`-p fatigue-e2e`) using the 
 
 | Service | Base Image | Host Binding | Depends On | Key Config |
 |---|---|---|---|---|
-| `postgres` | `postgres:16-alpine` (or `17-alpine`) | `127.0.0.1:5433:5432` (loopback-only for `pnpm test:integration`; Playwright/API use internal `:5432`) | — | `tmpfs` storage (ephemeral, **never** mounts `fatigue_pgdata`), DB `fatigue_manager_test`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, same `01-create-readonly-role.sh` init mount, `pg_isready` healthcheck |
+| `postgres` | `postgres:18-alpine` | `127.0.0.1:5433:5432` (loopback-only for `pnpm test:integration`; Playwright/API use internal `:5432`) | — | `tmpfs` storage on `/var/lib/postgresql` (ephemeral, **never** mounts `fatigue_pgdata`), DB `fatigue_manager_test`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, same `01-create-readonly-role.sh` init mount, `pg_isready` healthcheck |
 | `api` | Built from `apps/api/Dockerfile` | Internal `:3001` | `postgres` (`service_healthy`) | `TZ=Pacific/Auckland`, production image running startup Drizzle migrations + `views.sql` against `fatigue_manager_test`, `/api/v1/health` healthcheck |
-| `web` | Built from `apps/web/Dockerfile` | `127.0.0.1:8081:80` (always mapped for optional manual preview / debug inspection; Playwright uses internal `:80`) | `api` (`service_healthy`) | `TZ=Pacific/Auckland`, production Nginx + Vite SPA bundle proxying `/api/*` to `api:3001`, explicit Docker `healthcheck` probing `http://127.0.0.1/` |
-| `playwright` | `mcr.microsoft.com/playwright:v<exact>-noble` (`tests/e2e/Dockerfile`) | None | `web` (`service_healthy`) | Chromium desktop `1440×900`, `TZ=Pacific/Auckland`, Playwright `timezoneId: 'Pacific/Auckland'` + `locale: 'en-NZ'`, `ipc: host` or `shm_size: "1gb"`, `E2E_BASE_URL=http://web`, bind mounts for `./tests/e2e/test-results` and `./tests/e2e/playwright-report` |
+| `web` | Built from `apps/web/Dockerfile` | `127.0.0.1:8081:80` (always mapped for optional manual preview / debug inspection; Playwright uses internal alias `http://fatigue-web`) | `api` (`service_healthy`) | `TZ=Pacific/Auckland`, production Nginx + Vite SPA bundle proxying `/api/*` to `api:3001`, network alias `fatigue-web` (prevents Chromium HSTS auto-upgrade on bare `web`), explicit Docker `healthcheck` probing `http://127.0.0.1/` |
+| `playwright` | `mcr.microsoft.com/playwright:v1.66.1-noble` (`tests/e2e/Dockerfile`) | None | `web` (`service_healthy`) | Chromium desktop `1440×900`, `TZ=Pacific/Auckland`, Playwright `timezoneId: 'Pacific/Auckland'` + `locale: 'en-NZ'`, `shm_size: "1gb"`, `E2E_BASE_URL=http://fatigue-web`, bind mounts for `./tests/e2e/test-results`, `./tests/e2e/playwright-report`, and read-only `specs/`/`fixtures/`/`playwright.config.ts` |
 
 *(See [Testing & E2E](testing-and-e2e.md) and [ADR-005](adrs/005-containerized-playwright-e2e-testing.md) for full details.)*
 
@@ -156,7 +164,7 @@ LOG_LEVEL=info
 
 ## 3. Quality Gates & Antigravity Authoring Conventions
 
-Because Google Antigravity will author and maintain the entire codebase, Phase 0 will establish a root `AGENTS.md` enforcing these verification gates before any task is considered complete:
+Because Google Antigravity authors and maintains the entire codebase, the root `AGENTS.md` (established in Phase 0) enforces these verification gates before any task is considered complete:
 
 1. **Strict TypeScript Everywhere:** `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true` (where practical). No unapproved `any`.
 2. **Unified Workspace Commands:**
@@ -185,7 +193,8 @@ Because Google Antigravity will author and maintain the entire codebase, Phase 0
 
 Each phase is scoped to be cleanly implementable and testable in focused Antigravity sessions:
 
-### Phase 0: Project Scaffolding & Vertical Slice ("Walking Skeleton")
+### Phase 0: Project Scaffolding & Vertical Slice ("Walking Skeleton") — ✅ Completed (2026-12-31)
+> See [Phase 0 Completion Report](completion-reports/phase-0-completion-report.md) for full verification evidence and recorded deviations (including PostgreSQL 18 and `http://fatigue-web`).
 - **Deliverables:** Monorepo configs, `AGENTS.md`, `docker-compose.yml` (daily-use stack, `fatigue_pgdata`, `127.0.0.1:8080`), and `docker-compose.test.yml` (`-p fatigue-e2e`, ephemeral `tmpfs` `fatigue_manager_test`, `127.0.0.1:8081`, NFR-11 & NFR-13) with `TZ=Pacific/Auckland`, Alpine `tzdata`, and explicit `web` Docker healthcheck; `packages/shared` NZ timezone/locale constants (`Pacific/Auckland`, `en-NZ`) and DST-safe date/time helpers (with Vitest NZST/NZDT transition tests); `tests/e2e/` containerized Playwright harness (`timezoneId: 'Pacific/Auckland'`, `locale: 'en-NZ'`, strict runtime hygiene fixture + ephemeral DB reset helper + `01-smoke-and-shell.spec.ts`); `scripts/run-integration.ps1` (for `pnpm test:integration` against ephemeral `127.0.0.1:5433/fatigue_manager_test`) and `scripts/run-e2e.ps1` (supporting `-Spec` and `-NoBuild`); Postgres shell init script (`01-create-readonly-role.sh` setting DB `Pacific/Auckland` timezone + creating `fatigue_readonly` from env vars); Drizzle setup with initial migration (`set_updated_at()` trigger + MVP `user_settings` [`theme` only] + `fatigue_entries`) + view-drop → migrate → `views.sql` startup runner; `/api/v1/health` + `/api/v1/openapi.json`; minimal React shell (`<html lang="en-NZ">`) with calm light-mode layout and `no-store` on `index.html` in Nginx so rebuilding containers + pressing `F5` loads fresh builds cleanly; binary-safe `docker compose cp` backup/restore scripts (`scripts/backup-db.ps1` and `scripts/restore-db.ps1` with `api` stop/start).
 - **Exit Criteria:** `docker compose up --build` starts cleanly on `127.0.0.1:8080`; `index.html` serves with `Cache-Control: no-store`; `/api/v1/health` reports DB connected; `fatigue_readonly` executes a read-only `SELECT` and rejects an `INSERT`; `pnpm test:unit` and `pnpm test:integration` pass; `pnpm test:e2e` passes `01-smoke-and-shell.spec.ts` against the isolated `fatigue-e2e` stack (without touching `fatigue_pgdata`) with zero console/page/network errors.
 
