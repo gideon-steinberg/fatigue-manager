@@ -5,6 +5,7 @@ import {
   deriveTimeOfDay,
   formatDateShort,
   getNzDateString,
+  nzDateAndTimeToIso,
   type TimeOfDay,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
@@ -34,8 +35,10 @@ export function QuickFatigueCard() {
   const [isCrashFlare, setIsCrashFlare] = useState(false);
   const [notes, setNotes] = useState('');
   const [entryDate, setEntryDate] = useState(todayNz);
+  const [occurredTime, setOccurredTime] = useState('');
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>(() => deriveTimeOfDay());
   const [dateControlsOpen, setDateControlsOpen] = useState(false);
+  const [dateControlsTouched, setDateControlsTouched] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const createFatigue = useCreateFatigueEntry();
@@ -49,12 +52,27 @@ export function QuickFatigueCard() {
       return;
     }
 
+    const now = new Date();
+    const submitDate = dateControlsTouched ? entryDate : getNzDateString(now);
+    const submitTimeOfDay = dateControlsTouched ? timeOfDay : deriveTimeOfDay(now);
+
+    let occurredAt: string | undefined;
+    if (occurredTime) {
+      try {
+        occurredAt = nzDateAndTimeToIso(submitDate, occurredTime);
+      } catch {
+        setErrorMessage('Enter a valid 24-hour time (HH:mm) or leave blank.');
+        return;
+      }
+    }
+
     setErrorMessage(null);
     try {
       const created = await createFatigue.mutateAsync({
         fatigueLevel: selectedLevel,
-        entryDate,
-        timeOfDay,
+        entryDate: submitDate,
+        ...(occurredAt !== undefined ? { occurredAt } : {}),
+        timeOfDay: submitTimeOfDay,
         isCrashFlare,
         notes: notes.trim().length > 0 ? notes.trim() : null,
       });
@@ -64,8 +82,10 @@ export function QuickFatigueCard() {
       setIsCrashFlare(false);
       setNotes('');
       setEntryDate(getNzDateString());
+      setOccurredTime('');
       setTimeOfDay(deriveTimeOfDay());
       setDateControlsOpen(false);
+      setDateControlsTouched(false);
 
       showToast({
         message: `Fatigue ${savedLevel} saved`,
@@ -81,10 +101,10 @@ export function QuickFatigueCard() {
     }
   };
 
-  const dateSummary =
-    entryDate === todayNz
-      ? `Date: Today · ${TIME_OF_DAY_LABELS[timeOfDay]}`
-      : `Date: ${formatDateShort(entryDate)} · ${TIME_OF_DAY_LABELS[timeOfDay]}`;
+  const dateLabel = entryDate === todayNz ? 'Today' : formatDateShort(entryDate);
+  const dateSummary = occurredTime
+    ? `Date: ${dateLabel} · ${occurredTime}`
+    : `Date: ${dateLabel} · ${TIME_OF_DAY_LABELS[timeOfDay]}`;
 
   return (
     <form
@@ -176,7 +196,7 @@ export function QuickFatigueCard() {
         {dateControlsOpen && (
           <div
             data-testid="fatigue-date-controls"
-            className="grid grid-cols-2 gap-3 rounded-lg border p-3"
+            className="grid grid-cols-3 gap-3 rounded-lg border p-3"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-subtle)',
@@ -192,6 +212,35 @@ export function QuickFatigueCard() {
                 onChange={(e) => {
                   if (e.target.value) {
                     setEntryDate(e.target.value);
+                    setDateControlsTouched(true);
+                  }
+                }}
+                className="rounded-md border px-2.5 py-1.5 text-sm"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs">
+              <span style={{ color: 'var(--text-secondary)' }}>Time (optional)</span>
+              <input
+                type="time"
+                aria-label="Check-in time"
+                value={occurredTime}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setOccurredTime(next);
+                  setDateControlsTouched(true);
+                  if (next) {
+                    try {
+                      const iso = nzDateAndTimeToIso(entryDate, next);
+                      setTimeOfDay(deriveTimeOfDay(new Date(iso)));
+                    } catch {
+                      // Ignore while time input is incomplete
+                    }
                   }
                 }}
                 className="rounded-md border px-2.5 py-1.5 text-sm"
@@ -208,7 +257,10 @@ export function QuickFatigueCard() {
               <select
                 aria-label="Time of day"
                 value={timeOfDay}
-                onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}
+                onChange={(e) => {
+                  setTimeOfDay(e.target.value as TimeOfDay);
+                  setDateControlsTouched(true);
+                }}
                 className="rounded-md border px-2.5 py-1.5 text-sm"
                 style={{
                   backgroundColor: 'var(--bg-surface)',

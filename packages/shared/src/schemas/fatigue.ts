@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TimeOfDaySchema } from '../enums.js';
+import { getNzDateString } from '../utils/dates.js';
 import { BooleanQueryParamSchema, IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
 
 export const FatigueLevelSchema = z
@@ -24,6 +25,7 @@ export const LinkedFatigueSummarySchema = z.object({
   id: UuidSchema,
   entryDate: IsoDateSchema,
   recordedAt: IsoDateTimeSchema,
+  occurredAt: IsoDateTimeSchema.nullable(),
   timeOfDay: TimeOfDaySchema,
   fatigueLevel: FatigueLevelSchema,
   isCrashFlare: z.boolean(),
@@ -36,6 +38,7 @@ export const FatigueEntrySchema = z.object({
   id: UuidSchema,
   entryDate: IsoDateSchema,
   recordedAt: IsoDateTimeSchema,
+  occurredAt: IsoDateTimeSchema.nullable(),
   timeOfDay: TimeOfDaySchema,
   fatigueLevel: FatigueLevelSchema,
   isCrashFlare: z.boolean(),
@@ -61,22 +64,49 @@ export const ListFatigueEntriesQuerySchema = z.object({
 
 export type ListFatigueEntriesQuery = z.infer<typeof ListFatigueEntriesQuerySchema>;
 
-export const CreateFatigueEntrySchema = z.object({
-  fatigueLevel: FatigueLevelSchema,
-  entryDate: IsoDateSchema.optional(),
-  timeOfDay: TimeOfDaySchema.optional(),
-  isCrashFlare: z.boolean().optional().default(false),
-  notes: z.string().trim().max(2000).nullable().optional(),
-});
+function validateSameDayOccurredAt(
+  ctx: z.RefinementCtx,
+  entryDate: string | undefined,
+  occurredAt: string | null | undefined,
+): void {
+  if (entryDate && occurredAt) {
+    const occurredDateNz = getNzDateString(new Date(occurredAt));
+    if (occurredDateNz !== entryDate) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['occurredAt'],
+        message: `occurredAt must fall on entryDate (${entryDate}) in Pacific/Auckland time`,
+      });
+    }
+  }
+}
+
+export const CreateFatigueEntrySchema = z
+  .object({
+    fatigueLevel: FatigueLevelSchema,
+    entryDate: IsoDateSchema.optional(),
+    occurredAt: IsoDateTimeSchema.nullable().optional(),
+    timeOfDay: TimeOfDaySchema.optional(),
+    isCrashFlare: z.boolean().optional().default(false),
+    notes: z.string().trim().max(2000).nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    validateSameDayOccurredAt(ctx, data.entryDate, data.occurredAt);
+  });
 
 export type CreateFatigueEntryInput = z.infer<typeof CreateFatigueEntrySchema>;
 
-export const UpdateFatigueEntrySchema = z.object({
-  entryDate: IsoDateSchema.optional(),
-  timeOfDay: TimeOfDaySchema.optional(),
-  fatigueLevel: FatigueLevelSchema.optional(),
-  isCrashFlare: z.boolean().optional(),
-  notes: z.string().trim().max(2000).nullable().optional(),
-});
+export const UpdateFatigueEntrySchema = z
+  .object({
+    entryDate: IsoDateSchema.optional(),
+    occurredAt: IsoDateTimeSchema.nullable().optional(),
+    timeOfDay: TimeOfDaySchema.optional(),
+    fatigueLevel: FatigueLevelSchema.optional(),
+    isCrashFlare: z.boolean().optional(),
+    notes: z.string().trim().max(2000).nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    validateSameDayOccurredAt(ctx, data.entryDate, data.occurredAt);
+  });
 
 export type UpdateFatigueEntryInput = z.infer<typeof UpdateFatigueEntrySchema>;

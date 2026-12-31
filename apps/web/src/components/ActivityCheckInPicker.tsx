@@ -3,7 +3,6 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   formatDateShort,
   formatTime24h,
-  getNzDateString,
   type ActivityCheckInInput,
   type FatigueEntry,
   type TimeOfDay,
@@ -61,9 +60,8 @@ const TIME_OF_DAY_SHORT: Record<TimeOfDay, string> = {
 };
 
 function getEntryDisplayTime(entry: FatigueEntry): string {
-  const recordedDate = getNzDateString(new Date(entry.recordedAt));
-  return recordedDate === entry.entryDate
-    ? `${formatTime24h(entry.recordedAt)} · ${TIME_OF_DAY_SHORT[entry.timeOfDay]}`
+  return entry.occurredAt
+    ? `${formatTime24h(entry.occurredAt)} · ${TIME_OF_DAY_SHORT[entry.timeOfDay]}`
     : TIME_OF_DAY_SHORT[entry.timeOfDay];
 }
 

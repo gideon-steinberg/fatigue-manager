@@ -217,4 +217,54 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
       page.getByTestId(`today-fatigue-item-${activity.startFatigueEntryId}`),
     ).toHaveCount(0);
   });
+
+  test('supports optional check-in clock time in QuickFatigueCard and editing/clearing occurredAt in EditFatigueModal', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    // Log a later check-in first (14:30)
+    await page.getByTestId('fatigue-level-6').click();
+    await page.getByTestId('fatigue-date-toggle').click();
+    await page.getByLabel('Check-in time').fill('14:30');
+    await expect(page.getByLabel('Time of day')).toHaveValue('afternoon');
+    await page.getByLabel('Fatigue notes').fill('Afternoon check-in');
+    await page.getByTestId('submit-fatigue-entry').click();
+    await expect(page.getByTestId('toast-banner')).toContainText('Fatigue 6 saved');
+
+    // Log an earlier check-in second (08:15) -> should sort ABOVE 14:30 on /today
+    await page.getByTestId('fatigue-level-3').click();
+    await page.getByTestId('fatigue-date-toggle').click();
+    await page.getByLabel('Check-in time').fill('08:15');
+    await expect(page.getByLabel('Time of day')).toHaveValue('morning');
+    await page.getByLabel('Fatigue notes').fill('Early morning check-in');
+    await page.getByTestId('submit-fatigue-entry').click();
+    await expect(page.getByTestId('toast-banner')).toContainText('Fatigue 3 saved');
+
+    await page.getByRole('link', { name: 'Today' }).click();
+    const feedItems = page.locator('[data-testid="today-log-feed"] ul > li');
+    await expect(feedItems).toHaveCount(2);
+    await expect(feedItems.nth(0)).toContainText('08:15');
+    await expect(feedItems.nth(0)).toContainText('Early morning check-in');
+    await expect(feedItems.nth(1)).toContainText('14:30');
+    await expect(feedItems.nth(1)).toContainText('Afternoon check-in');
+
+    // Edit the 08:15 entry to 16:00 -> should move BELOW 14:30 and auto-sync to Afternoon
+    await feedItems.nth(0).getByRole('button', { name: 'Edit fatigue check-in' }).click();
+    await expect(page.getByTestId('edit-fatigue-modal')).toBeVisible();
+    await page.getByLabel('Edit fatigue time', { exact: true }).fill('16:00');
+    await expect(page.getByLabel('Edit fatigue time of day')).toHaveValue('afternoon');
+    await page.getByTestId('save-edit-fatigue').click();
+
+    await expect(feedItems.nth(0)).toContainText('14:30');
+    await expect(feedItems.nth(1)).toContainText('16:00');
+    await expect(feedItems.nth(1)).toContainText('Early morning check-in');
+
+    // Clear the time on that entry -> displays bucket only (Afternoon, no 16:00)
+    await feedItems.nth(1).getByRole('button', { name: 'Edit fatigue check-in' }).click();
+    await page.getByTestId('clear-edit-fatigue-time').click();
+    await page.getByTestId('save-edit-fatigue').click();
+    await expect(feedItems.nth(1)).not.toContainText('16:00');
+    await expect(feedItems.nth(1)).toContainText('Afternoon');
+  });
 });

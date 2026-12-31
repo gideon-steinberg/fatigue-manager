@@ -10,6 +10,7 @@ export const CHRONOLOGY_ISSUE_CODE_VALUES = [
   'overlapping_activities',
   'activity_timestamp_date_mismatch',
   'activity_time_of_day_mismatch',
+  'fatigue_timestamp_date_mismatch',
   'fatigue_time_of_day_mismatch',
 ] as const;
 

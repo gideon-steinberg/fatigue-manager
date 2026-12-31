@@ -25,6 +25,7 @@ export const NewActivityCheckInInputSchema = z.object({
   mode: z.literal('new'),
   fatigueLevel: FatigueLevelSchema,
   isCrashFlare: z.boolean().optional(),
+  occurredAt: IsoDateTimeSchema.nullable().optional(),
   timeOfDay: TimeOfDaySchema.optional(),
   notes: OptionalNotesSchema,
 });
@@ -88,6 +89,24 @@ function validateSingleDayTimes(
       path: ['endedAt'],
       message: `endedAt must fall on activityDate (${activityDate}) in Pacific/Auckland time`,
     });
+  }
+}
+
+function validateCheckInOccurredAt(
+  ctx: z.RefinementCtx,
+  fieldPath: 'startFatigueCheckIn' | 'endFatigueCheckIn',
+  checkIn: ActivityCheckInInput | null | undefined,
+  targetDate: string | undefined,
+): void {
+  if (targetDate && checkIn?.mode === 'new' && checkIn.occurredAt) {
+    const occurredDateNz = getNzDateString(new Date(checkIn.occurredAt));
+    if (occurredDateNz !== targetDate) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [fieldPath, 'occurredAt'],
+        message: `Check-in occurredAt must fall on activityDate (${targetDate}) in Pacific/Auckland time`,
+      });
+    }
   }
 }
 
@@ -258,6 +277,11 @@ export const CreateActivityLogSchema = z
 
     validateSingleDayTimes(ctx, data.activityDate, data.startedAt, data.endedAt);
 
+    const targetDate =
+      data.activityDate ?? (data.startedAt ? getNzDateString(new Date(data.startedAt)) : undefined);
+    validateCheckInOccurredAt(ctx, 'startFatigueCheckIn', data.startFatigueCheckIn, targetDate);
+    validateCheckInOccurredAt(ctx, 'endFatigueCheckIn', data.endFatigueCheckIn, targetDate);
+
     if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
       ctx.addIssue({
         code: 'custom',
@@ -297,6 +321,14 @@ export const StartActivityLogSchema = z
         });
       }
     }
+
+    const startTargetDate = data.startedAt ? getNzDateString(new Date(data.startedAt)) : undefined;
+    validateCheckInOccurredAt(
+      ctx,
+      'startFatigueCheckIn',
+      data.startFatigueCheckIn,
+      startTargetDate,
+    );
   });
 
 export type StartActivityLogInput = z.infer<typeof StartActivityLogSchema>;
@@ -325,6 +357,11 @@ export const FinishActivityLogSchema = z
     }
 
     validateSingleDayTimes(ctx, data.activityDate, data.startedAt, data.endedAt);
+
+    const targetDate =
+      data.activityDate ?? (data.startedAt ? getNzDateString(new Date(data.startedAt)) : undefined);
+    validateCheckInOccurredAt(ctx, 'startFatigueCheckIn', data.startFatigueCheckIn, targetDate);
+    validateCheckInOccurredAt(ctx, 'endFatigueCheckIn', data.endFatigueCheckIn, targetDate);
 
     if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
       ctx.addIssue({
@@ -371,6 +408,11 @@ export const UpdateActivityLogSchema = z
     }
 
     validateSingleDayTimes(ctx, data.activityDate, data.startedAt, data.endedAt);
+
+    const targetDate =
+      data.activityDate ?? (data.startedAt ? getNzDateString(new Date(data.startedAt)) : undefined);
+    validateCheckInOccurredAt(ctx, 'startFatigueCheckIn', data.startFatigueCheckIn, targetDate);
+    validateCheckInOccurredAt(ctx, 'endFatigueCheckIn', data.endFatigueCheckIn, targetDate);
 
     if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
       ctx.addIssue({

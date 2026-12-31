@@ -5,9 +5,11 @@ import { evaluateChronologyIssues } from '../../services/chronologyCheck.js';
 function makeFatigue(overrides: Partial<FatigueEntry> & { id: string }): FatigueEntry {
   const entryDate = overrides.entryDate ?? '2026-12-30';
   const recordedAt = overrides.recordedAt ?? nzDateAndTimeToIso(entryDate, '10:00');
+  const occurredAt = 'occurredAt' in overrides ? (overrides.occurredAt ?? null) : recordedAt;
   return {
     entryDate,
     recordedAt,
+    occurredAt,
     timeOfDay: 'morning',
     fatigueLevel: 5,
     isCrashFlare: false,
@@ -94,38 +96,77 @@ describe('evaluateChronologyIssues (Phase 1.6 unit tests)', () => {
     expect(res.items).toEqual([]);
   });
 
-  it('does not false-positive when logging an earlier-today activity retroactively with inline check-ins', () => {
-    const loggedAt = nzDateAndTimeToIso('2026-12-30', '18:15');
-    const inlineStart = makeFatigue({
+  it('does not false-positive when an earlier-today activity check-in is added later (recordedAt later, occurredAt aligned to activity)', () => {
+    const loggedAt = nzDateAndTimeToIso('2026-12-30', '18:55');
+    const retroStart = makeFatigue({
       id: '11111111-1111-4111-8111-111111111111',
       entryDate: '2026-12-30',
       recordedAt: loggedAt,
+      occurredAt: nzDateAndTimeToIso('2026-12-30', '09:00'),
       createdAt: loggedAt,
       timeOfDay: 'morning',
-      fatigueLevel: 4,
+      fatigueLevel: 3,
     });
-    const inlineEnd = makeFatigue({
+    const liveEnd = makeFatigue({
       id: '22222222-2222-4222-8222-222222222222',
       entryDate: '2026-12-30',
-      recordedAt: loggedAt,
-      createdAt: loggedAt,
+      recordedAt: nzDateAndTimeToIso('2026-12-30', '10:00'),
+      occurredAt: nzDateAndTimeToIso('2026-12-30', '10:00'),
+      createdAt: nzDateAndTimeToIso('2026-12-30', '10:00'),
       timeOfDay: 'morning',
       fatigueLevel: 6,
     });
-    const retroActivity = makeActivity({
+    const morningWalk = makeActivity({
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      activityName: 'Morning Walk',
       activityDate: '2026-12-30',
       startedAt: nzDateAndTimeToIso('2026-12-30', '09:00'),
       endedAt: nzDateAndTimeToIso('2026-12-30', '10:00'),
       timeOfDay: 'morning',
-      createdAt: loggedAt,
-      startFatigueEntryId: inlineStart.id,
-      endFatigueEntryId: inlineEnd.id,
+      createdAt: nzDateAndTimeToIso('2026-12-30', '10:00'),
+      startFatigueEntryId: retroStart.id,
+      endFatigueEntryId: liveEnd.id,
     });
 
     const res = evaluateChronologyIssues({
-      activities: [retroActivity],
-      fatigueEntries: [inlineStart, inlineEnd],
+      activities: [morningWalk],
+      fatigueEntries: [retroStart, liveEnd],
+    });
+    expect(res.summary.totalIssues).toBe(0);
+  });
+
+  it('handles untimed earlier-today bucket-only check-ins (occurredAt: null) without false fatigue_time_of_day_mismatch warnings', () => {
+    const loggedAt = nzDateAndTimeToIso('2026-12-30', '18:55');
+    const untimedStart = makeFatigue({
+      id: '11111111-1111-4111-8111-111111111111',
+      entryDate: '2026-12-30',
+      recordedAt: loggedAt,
+      occurredAt: null,
+      timeOfDay: 'morning',
+      fatigueLevel: 4,
+    });
+    const untimedEnd = makeFatigue({
+      id: '22222222-2222-4222-8222-222222222222',
+      entryDate: '2026-12-30',
+      recordedAt: loggedAt,
+      occurredAt: null,
+      timeOfDay: 'morning',
+      fatigueLevel: 6,
+    });
+    const untimedActivity = makeActivity({
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      activityDate: '2026-12-30',
+      startedAt: null,
+      endedAt: null,
+      durationMinutes: null,
+      timeOfDay: 'morning',
+      startFatigueEntryId: untimedStart.id,
+      endFatigueEntryId: untimedEnd.id,
+    });
+
+    const res = evaluateChronologyIssues({
+      activities: [untimedActivity],
+      fatigueEntries: [untimedStart, untimedEnd],
     });
     expect(res.summary.totalIssues).toBe(0);
   });
@@ -136,12 +177,14 @@ describe('evaluateChronologyIssues (Phase 1.6 unit tests)', () => {
       id: '11111111-1111-4111-8111-111111111111',
       entryDate: '2026-12-30',
       recordedAt: loggedLater,
+      occurredAt: null,
       timeOfDay: 'night',
     });
     const endCheckIn = makeFatigue({
       id: '22222222-2222-4222-8222-222222222222',
       entryDate: '2026-12-30',
       recordedAt: loggedLater,
+      occurredAt: null,
       timeOfDay: 'morning',
     });
     const earlyActivity = makeActivity({
@@ -159,6 +202,25 @@ describe('evaluateChronologyIssues (Phase 1.6 unit tests)', () => {
       fatigueEntries: [startCheckIn, endCheckIn],
     });
     expect(res.summary.totalIssues).toBe(0);
+  });
+
+  it('detects fatigue_timestamp_date_mismatch when occurredAt falls outside entryDate', () => {
+    const mismatchedDateEntry = makeFatigue({
+      id: '55555555-5555-4555-8555-555555555555',
+      entryDate: '2026-12-30',
+      recordedAt: nzDateAndTimeToIso('2026-12-31', '08:00'),
+      occurredAt: nzDateAndTimeToIso('2026-12-31', '08:00'),
+      timeOfDay: 'morning',
+      fatigueLevel: 5,
+    });
+
+    const res = evaluateChronologyIssues({
+      activities: [],
+      fatigueEntries: [mismatchedDateEntry],
+    });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]?.code).toBe('fatigue_timestamp_date_mismatch');
+    expect(res.items[0]?.severity).toBe('error');
   });
 
   it('detects start check-in after end check-in, date mismatches, time conflicts, overlaps, and time-of-day mismatches', () => {

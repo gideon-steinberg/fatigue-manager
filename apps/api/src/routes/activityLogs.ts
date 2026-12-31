@@ -17,12 +17,14 @@ import {
   computeDurationMinutes,
   deriveTimeOfDay,
   getNzDateString,
+  type ActivityCheckInInput,
   type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import { activityLogs, activityTemplates } from '../db/schema.js';
 import {
   FatigueEntryNotFoundError,
+  InvalidCheckInOccurredAtError,
   SameCheckInConflictError,
   hydrateActivityLogs,
   resolveActivityCheckIn,
@@ -34,6 +36,23 @@ export interface ActivityLogRouteOptions {
 }
 
 const IdParamsSchema = z.object({ id: UuidSchema });
+
+function resolveFallbackOccurredAt(
+  anchor: Date | null,
+  entryDate: string,
+  fallbackTod: TimeOfDay,
+  input: ActivityCheckInInput,
+  now: Date,
+): Date | null {
+  if (anchor !== null) {
+    return anchor;
+  }
+  const effectiveTod = input.mode === 'new' && input.timeOfDay ? input.timeOfDay : fallbackTod;
+  if (entryDate === getNzDateString(now) && effectiveTod === deriveTimeOfDay(now)) {
+    return now;
+  }
+  return null;
+}
 
 class ActiveActivityExistsError extends Error {
   readonly active?: { id: string; activityName: string };
@@ -250,6 +269,14 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveDate,
               timeOfDay: startCheckInTod,
+              occurredAt: resolveFallbackOccurredAt(
+                startedAt,
+                effectiveDate,
+                startCheckInTod,
+                body.startFatigueCheckIn,
+                now,
+              ),
+              fieldPath: 'startFatigueCheckIn',
             });
             startFatigueEntryId = resolvedStart.row.id;
             if (resolvedStart.created) {
@@ -260,6 +287,14 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
             entryDate: effectiveDate,
             timeOfDay: endCheckInTod,
+            occurredAt: resolveFallbackOccurredAt(
+              endedAt ?? startedAt,
+              effectiveDate,
+              endCheckInTod,
+              body.endFatigueCheckIn,
+              now,
+            ),
+            fieldPath: 'endFatigueCheckIn',
           });
           const endFatigueEntryId = resolvedEnd.row.id;
           if (resolvedEnd.created) {
@@ -299,6 +334,15 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         if (err instanceof FatigueEntryNotFoundError) {
           return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
         }
+        if (err instanceof InvalidCheckInOccurredAtError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: `${err.fieldPath}.occurredAt`, message: err.message },
+              ]),
+            );
+        }
         if (err instanceof SameCheckInConflictError) {
           return reply
             .status(400)
@@ -322,6 +366,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         body: StartActivityLogSchema,
         response: {
           201: ActivityLogMutationResponseSchema,
+          400: ApiErrorEnvelopeSchema,
           404: ApiErrorEnvelopeSchema,
           409: ApiErrorEnvelopeSchema,
         },
@@ -382,6 +427,8 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveDate,
               timeOfDay: effectiveTimeOfDay,
+              occurredAt: startedAt,
+              fieldPath: 'startFatigueCheckIn',
             });
             startFatigueEntryId = resolvedStart.row.id;
             if (resolvedStart.created) {
@@ -418,6 +465,15 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       } catch (err) {
         if (err instanceof FatigueEntryNotFoundError) {
           return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof InvalidCheckInOccurredAtError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: `${err.fieldPath}.occurredAt`, message: err.message },
+              ]),
+            );
         }
         if (err instanceof ActiveActivityExistsError) {
           return reply.status(409).send(
@@ -556,6 +612,8 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveActivityDate,
               timeOfDay: deriveTimeOfDay(effectiveStartedAt),
+              occurredAt: effectiveStartedAt,
+              fieldPath: 'startFatigueCheckIn',
             });
             nextStartId = resolvedStart.row.id;
             if (resolvedStart.created) {
@@ -566,6 +624,8 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
             entryDate: effectiveActivityDate,
             timeOfDay: deriveTimeOfDay(effectiveEndedAt),
+            occurredAt: effectiveEndedAt,
+            fieldPath: 'endFatigueCheckIn',
           });
           const nextEndId = resolvedEnd.row.id;
           if (resolvedEnd.created) {
@@ -605,6 +665,15 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       } catch (err) {
         if (err instanceof FatigueEntryNotFoundError) {
           return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof InvalidCheckInOccurredAtError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: `${err.fieldPath}.occurredAt`, message: err.message },
+              ]),
+            );
         }
         if (err instanceof SameCheckInConflictError) {
           return reply
@@ -875,6 +944,14 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveActivityDate,
               timeOfDay: startFallbackTod,
+              occurredAt: resolveFallbackOccurredAt(
+                effectiveStartedAt,
+                effectiveActivityDate,
+                startFallbackTod,
+                body.startFatigueCheckIn,
+                now,
+              ),
+              fieldPath: 'startFatigueCheckIn',
             });
             finalStartId = resolvedStart.row.id;
             updates.startFatigueEntryId = finalStartId;
@@ -884,6 +961,14 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
               entryDate: effectiveActivityDate,
               timeOfDay: endFallbackTod,
+              occurredAt: resolveFallbackOccurredAt(
+                effectiveEndedAt ?? effectiveStartedAt,
+                effectiveActivityDate,
+                endFallbackTod,
+                body.endFatigueCheckIn,
+                now,
+              ),
+              fieldPath: 'endFatigueCheckIn',
             });
             finalEndId = resolvedEnd.row.id;
             updates.endFatigueEntryId = finalEndId;
@@ -912,6 +997,15 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       } catch (err) {
         if (err instanceof FatigueEntryNotFoundError) {
           return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof InvalidCheckInOccurredAtError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: `${err.fieldPath}.occurredAt`, message: err.message },
+              ]),
+            );
         }
         if (err instanceof SameCheckInConflictError) {
           return reply

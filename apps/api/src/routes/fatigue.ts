@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { and, desc, eq, gte, lte, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   ApiErrorEnvelopeSchema,
@@ -12,6 +12,7 @@ import {
   UuidSchema,
   deriveTimeOfDay,
   getNzDateString,
+  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import { activityLogs, fatigueEntries } from '../db/schema.js';
@@ -71,7 +72,11 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
         .select()
         .from(fatigueEntries)
         .where(conditions.length > 0 ? and(...conditions) : undefined)
-        .orderBy(desc(fatigueEntries.entryDate), desc(fatigueEntries.recordedAt));
+        .orderBy(
+          desc(fatigueEntries.entryDate),
+          sql`${fatigueEntries.occurredAt} DESC NULLS LAST`,
+          desc(fatigueEntries.recordedAt),
+        );
 
       const linkedMap = await fetchLinkedActivitiesByFatigueIds(
         opts.db,
@@ -100,13 +105,45 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
     async (request, reply) => {
       const body = request.body;
       const now = new Date();
-      const entryDate = body.entryDate ?? getNzDateString(now);
-      const timeOfDay = body.timeOfDay ?? deriveTimeOfDay(now);
+      const todayNz = getNzDateString(now);
+      const nowTod = deriveTimeOfDay(now);
+
+      let entryDate: string;
+      let occurredAt: Date | null;
+      let timeOfDay: TimeOfDay;
+
+      if (body.occurredAt !== undefined && body.occurredAt !== null) {
+        const parsed = new Date(body.occurredAt);
+        const occurredDateNz = getNzDateString(parsed);
+        entryDate = body.entryDate ?? occurredDateNz;
+        if (occurredDateNz !== entryDate) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope(
+                'VALIDATION_ERROR',
+                `occurredAt must fall on entryDate (${entryDate}) in Pacific/Auckland time`,
+                [{ path: 'occurredAt', message: 'Check-in timestamp must match entryDate' }],
+              ),
+            );
+        }
+        occurredAt = parsed;
+        timeOfDay = body.timeOfDay ?? deriveTimeOfDay(parsed);
+      } else {
+        entryDate = body.entryDate ?? todayNz;
+        timeOfDay = body.timeOfDay ?? nowTod;
+        if (body.occurredAt === null) {
+          occurredAt = null;
+        } else {
+          occurredAt = entryDate === todayNz && timeOfDay === nowTod ? now : null;
+        }
+      }
 
       const [inserted] = await opts.db
         .insert(fatigueEntries)
         .values({
           entryDate,
+          occurredAt,
           timeOfDay,
           fatigueLevel: body.fatigueLevel,
           isCrashFlare: body.isCrashFlare ?? false,
@@ -128,6 +165,7 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
         body: UpdateFatigueEntrySchema,
         response: {
           200: FatigueEntrySchema,
+          400: ApiErrorEnvelopeSchema,
           404: ApiErrorEnvelopeSchema,
         },
       },
@@ -146,9 +184,33 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
           .send(buildErrorEnvelope('NOT_FOUND', `Fatigue entry ${id} not found`));
       }
 
+      const effectiveEntryDate = body.entryDate ?? existing.entryDate;
       const updates: Partial<typeof fatigueEntries.$inferInsert> = {};
       if (body.entryDate !== undefined) {
         updates.entryDate = body.entryDate;
+      }
+      if (body.occurredAt === null) {
+        updates.occurredAt = null;
+      } else if (body.occurredAt !== undefined) {
+        const parsed = new Date(body.occurredAt);
+        if (getNzDateString(parsed) !== effectiveEntryDate) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope(
+                'VALIDATION_ERROR',
+                `occurredAt must fall on entryDate (${effectiveEntryDate}) in Pacific/Auckland time`,
+                [{ path: 'occurredAt', message: 'Check-in timestamp must match entryDate' }],
+              ),
+            );
+        }
+        updates.occurredAt = parsed;
+      } else if (
+        body.entryDate !== undefined &&
+        existing.occurredAt !== null &&
+        getNzDateString(existing.occurredAt) !== effectiveEntryDate
+      ) {
+        updates.occurredAt = null;
       }
       if (body.timeOfDay !== undefined) {
         updates.timeOfDay = body.timeOfDay;

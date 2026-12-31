@@ -32,6 +32,7 @@ export const fatigueEntries = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     entryDate: date('entry_date', { mode: 'string' }).notNull(),
     recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }),
     timeOfDay: text('time_of_day').notNull(),
     fatigueLevel: smallint('fatigue_level').notNull(),
     isCrashFlare: boolean('is_crash_flare').notNull().default(false),
@@ -45,8 +46,9 @@ export const fatigueEntries = pgTable(
       sql`${table.timeOfDay} IN ('morning', 'afternoon', 'evening', 'night')`,
     ),
     check('chk_fatigue_entries_level', sql`${table.fatigueLevel} BETWEEN 1 AND 10`),
-    index('idx_fatigue_entries_date_recorded').on(
+    index('idx_fatigue_entries_date_occurred').on(
       sql`${table.entryDate} DESC`,
+      sql`${table.occurredAt} DESC NULLS LAST`,
       sql`${table.recordedAt} DESC`,
     ),
     index('idx_fatigue_entries_crash')

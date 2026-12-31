@@ -10,8 +10,8 @@
 1. **Explicit New Zealand Calendar Dates (`DATE`) + Exact Timestamps (`TIMESTAMPTZ`):**
    - Per NFR-12, Fatigue Manager runs exclusively in the **New Zealand timezone (`Pacific/Auckland`)**, automatically accounting for daylight saving transitions between **NZST (`UTC+12`)** and **NZDT (`UTC+13`)** via IANA timezone rules (including 23-hour spring-forward and 25-hour fall-back days).
    - Daily fatigue patterns, timelines, and lag windows (`Day +1`, `+2`, `+3`) are anchored to **New Zealand (`Pacific/Auckland`) calendar days**, not raw 24-hour UTC offsets.
-   - Storing `entry_date DATE` (`fatigue_entries`, `daily_context_entries`) and `activity_date DATE` (`activity_logs`) explicitly (derived using `Pacific/Auckland`, never UTC date slicing or hardcoded `+12`/`+13` offsets) alongside timestamps (`recorded_at` on `fatigue_entries`; optional `started_at` and `ended_at` on `activity_logs`) prevents midnight and DST boundary bugs and makes SQL date arithmetic (`activity_date + INTERVAL '1 day'`) exact and index-friendly across DST transitions.
-   - **Design Decision — `entry_date` Source of Truth vs. `recorded_at` Audit Log (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)):** On `fatigue_entries`, `entry_date` is the **sole source of truth** for which calendar day a check-in belongs to (timeline placement, daily rollups, and Phase 5 analytics). `recorded_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`) serves strictly as an **audit timestamp** recording when the entry was logged. Disagreement between `entry_date` and `(recorded_at AT TIME ZONE 'Pacific/Auckland')::date` on retroactive entries is valid and intentionally preserved (never overwritten on `entry_date` edits) so it remains available for audit inspection or secondary tie-breaking without misrepresenting the check-in's wall-clock time on `entry_date`.
+   - Storing `entry_date DATE` (`fatigue_entries`, `daily_context_entries`) and `activity_date DATE` (`activity_logs`) explicitly (derived using `Pacific/Auckland`, never UTC date slicing or hardcoded `+12`/`+13` offsets) alongside timestamps (`occurred_at` and `recorded_at` on `fatigue_entries`; optional `started_at` and `ended_at` on `activity_logs`) prevents midnight and DST boundary bugs and makes SQL date arithmetic (`activity_date + INTERVAL '1 day'`) exact and index-friendly across DST transitions.
+   - **Design Decision — `entry_date`, `occurred_at` Domain Timestamp & `recorded_at` Audit Log (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)):** On `fatigue_entries`, `entry_date` is the **sole source of truth** for which calendar day a check-in belongs to (timeline placement, daily rollups, and Phase 5 analytics). `occurred_at` (`TIMESTAMPTZ NULL`, added in migration `0005`) is the optional, editable **domain timestamp** recording when the fatigue state actually occurred on `entry_date` in `Pacific/Auckland` (`NULL` for date + `time_of_day`-bucket-only retroactive check-ins; automatically defaulted from `started_at` / `ended_at` on inline activity check-ins). `recorded_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`) serves strictly as an **immutable audit timestamp** recording when the entry was logged. Disagreement between `entry_date`/`occurred_at` and `recorded_at` on retroactive entries is valid and intentionally preserved (never overwritten on edits).
    - PostgreSQL is configured with `ALTER DATABASE <db> SET timezone TO 'Pacific/Auckland'` (in addition to container `TZ=Pacific/Auckland` and `PGTZ=Pacific/Auckland`) so every client session—including `node-postgres`—evaluates `CURRENT_DATE` and `AT TIME ZONE 'Pacific/Auckland'` in New Zealand local time year-round.
    - In Drizzle ORM, all `DATE` columns MUST remain string-typed (`mode: 'string'`, returning `YYYY-MM-DD`) so `node-postgres` never coerces calendar dates into JavaScript `Date` objects.
    - **Automatic `updated_at` Maintenance:** A shared PostgreSQL `BEFORE UPDATE` trigger (`set_updated_at()`) is attached to every table with an `updated_at` column so modification timestamps stay accurate across every update path without relying on manual ORM assignments.
@@ -45,7 +45,8 @@ erDiagram
     fatigue_entries {
         uuid id PK
         date entry_date "Source of truth NZ calendar date (Pacific/Auckland)"
-        timestamptz recorded_at "Audit log timestamp (when logged; may differ on retroactive entries)"
+        timestamptz recorded_at "Immutable audit timestamp (when logged; may differ on retroactive entries)"
+        timestamptz occurred_at "Nullable editable domain timestamp on entry_date (NULL for bucket-only entries)"
         text time_of_day "morning | afternoon | evening | night"
         smallint fatigue_level "1 (fresh) to 10 (exhausted)"
         boolean is_crash_flare "Manual crash/PEM toggle"
@@ -152,8 +153,9 @@ Stores individual fatigue check-ins (multiple entries per day supported).
 |---|---|---|---|
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
 | `entry_date` | `DATE` | `NOT NULL` | **Source of truth** New Zealand (`Pacific/Auckland`) calendar date for daily rollups, timeline placement, and analytics. |
-| `recorded_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | **Audit timestamp** recording when the check-in was entered. Intentionally preserved as-is even when `entry_date` is retroactive or later edited (disagreement with `entry_date` is valid; see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)). |
-| `time_of_day` | `TEXT` | `NOT NULL CHECK (IN ('morning','afternoon','evening','night'))` | Auto-derived from `Pacific/Auckland` wall-clock time when logging for today; manually selectable/overridable (especially on retroactive entries). |
+| `recorded_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | **Immutable audit timestamp** recording when the check-in was entered. Intentionally preserved unaltered even when `entry_date` or `occurred_at` is retroactive or later edited (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)). |
+| `occurred_at` | `TIMESTAMPTZ` | `NULL` | *(Migration `0005`)* Editable **domain timestamp** for when the fatigue occurred on `entry_date` in `Pacific/Auckland`. Defaulted from `started_at`/`ended_at` for inline activity check-ins, `now()` for live same-bucket standalone check-ins, and `NULL` for date + `time_of_day`-bucket-only retroactive entries. |
+| `time_of_day` | `TEXT` | `NOT NULL CHECK (IN ('morning','afternoon','evening','night'))` | Auto-derived from `occurred_at` (or current `Pacific/Auckland` wall-clock time on live entries); manually selectable/overridable. |
 | `fatigue_level` | `SMALLINT` | `NOT NULL CHECK (BETWEEN 1 AND 10)` | `1` = fresh/minimal fatigue, `10` = severe exhaustion. |
 | `is_crash_flare` | `BOOLEAN` | `NOT NULL DEFAULT false` | Explicit user toggle for a crash / PEM flare. |
 | `notes` | `TEXT` | `NULL` | Optional qualitative context. |
@@ -167,7 +169,7 @@ Stores individual fatigue check-ins (multiple entries per day supported).
 - `night`: `21:00 – 04:59`
 
 **Indexes:**
-- `idx_fatigue_entries_date_recorded ON fatigue_entries (entry_date DESC, recorded_at DESC)`
+- `idx_fatigue_entries_date_occurred ON fatigue_entries (entry_date DESC, occurred_at DESC NULLS LAST, recorded_at DESC)`
 - `idx_fatigue_entries_crash ON fatigue_entries (entry_date) WHERE is_crash_flare = true`
 
 ---
@@ -325,7 +327,7 @@ Standardized columns:
 - `item_id` (`UUID`)
 - `item_date` (`DATE` — `entry_date` for check-ins and daily context, `activity_date` for activities, `event_date` for events)
 - `item_time` (`TIMESTAMPTZ`, nullable):
-  - For `fatigue_entries`: `CASE WHEN (recorded_at AT TIME ZONE 'Pacific/Auckland')::date = entry_date THEN recorded_at ELSE NULL END` (so retroactive check-ins whose `recorded_at` audit timestamp falls on a later day never display a misleading clock time on `entry_date`)
+  - For `fatigue_entries`: `occurred_at` (nullable same-day domain timestamp — naturally `NULL` for date + `time_of_day`-bucket-only retroactive check-ins, never misrepresenting `recorded_at`)
   - For `activity_logs`: `started_at`
   - For `upcoming_events`: `(event_date + start_time) AT TIME ZONE 'Pacific/Auckland'` when `start_time IS NOT NULL`, else `NULL`
   - For `daily_context_entries`: `NULL` (day-level)

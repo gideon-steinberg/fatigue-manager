@@ -2,12 +2,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { Pool } from 'pg';
 import {
+  addCalendarDays,
+  deriveTimeOfDay,
+  getNzDateString,
   nzDateAndTimeToIso,
   type ActivityLog,
   type ActivityLogMutationResponse,
   type ActivityTemplate,
   type ChronologyCheckResponse,
   type FatigueEntry,
+  type TimeOfDay,
 } from '@fatigue/shared';
 import { buildApp } from '../../app.js';
 import { createDbClient, resolveDatabaseUrl, type DbClient } from '../../db/client.js';
@@ -344,5 +348,346 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     });
     expect(afterFixRes.statusCode).toBe(200);
     expect(afterFixRes.json<ChronologyCheckResponse>().summary.totalIssues).toBe(0);
+  });
+
+  it('enforces migration 0005 occurred_at schema, readonly grant, and resolves Scenarios A & B1–B6 cleanly', async () => {
+    const todayNz = getNzDateString();
+    const yesterdayNz = addCalendarDays(todayNz, -1);
+    const nowTod = deriveTimeOfDay();
+    const differentTod: TimeOfDay = nowTod === 'morning' ? 'evening' : 'morning';
+
+    // fatigue_readonly can SELECT occurred_at and idx_fatigue_entries_date_occurred exists
+    const roCheck = await readonlyPool.query(
+      `SELECT occurred_at, recorded_at FROM fatigue_entries LIMIT 1`,
+    );
+    expect(roCheck.rows).toBeDefined();
+    const idxCheck = await dbClient.pool.query(
+      `SELECT indexname FROM pg_indexes WHERE tablename = 'fatigue_entries' AND indexname = 'idx_fatigue_entries_date_occurred'`,
+    );
+    expect(idxCheck.rows).toHaveLength(1);
+
+    const t0900 = nzDateAndTimeToIso(todayNz, '09:00');
+    const t1000 = nzDateAndTimeToIso(todayNz, '10:00');
+    const t1100 = nzDateAndTimeToIso(todayNz, '11:00');
+    const t1200 = nzDateAndTimeToIso(todayNz, '12:00');
+    const t1300 = nzDateAndTimeToIso(todayNz, '13:00');
+    const t1400 = nzDateAndTimeToIso(todayNz, '14:00');
+    const t1500 = nzDateAndTimeToIso(todayNz, '15:00');
+    const t1600 = nzDateAndTimeToIso(todayNz, '16:00');
+
+    // Scenario A: Edit earlier-today activity (09:00-10:00, end at 10:00) to add a NEW start check-in
+    const seedEndA = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: {
+          fatigueLevel: 6,
+          entryDate: todayNz,
+          occurredAt: t1000,
+          notes: 'End A',
+        },
+      })
+    ).json<FatigueEntry>();
+    expect(seedEndA.occurredAt).toBe(t1000);
+    expect(seedEndA.timeOfDay).toBe('morning');
+
+    const actA = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs',
+        payload: {
+          activityName: 'Morning Walk',
+          kind: 'draining',
+          activityDate: todayNz,
+          startedAt: t0900,
+          endedAt: t1000,
+          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: seedEndA.id },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+
+    const patchedA = (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/activity-logs/${actA.id}`,
+        payload: { startFatigueCheckIn: { mode: 'new', fatigueLevel: 3, notes: 'Start A' } },
+      })
+    ).json<ActivityLog>();
+    expect(patchedA.startFatigueEntry?.occurredAt).toBe(t0900);
+    expect(patchedA.startFatigueEntry?.timeOfDay).toBe('morning');
+
+    // Scenario B1: Replace end check-in via PATCH -> occurredAt defaults to endedAt (10:00)
+    const replacedEndB1 = (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/activity-logs/${actA.id}`,
+        payload: { endFatigueCheckIn: { mode: 'new', fatigueLevel: 5, notes: 'Replaced End B1' } },
+      })
+    ).json<ActivityLog>();
+    expect(replacedEndB1.endFatigueEntry?.occurredAt).toBe(t1000);
+
+    // Scenario B2: Retroactive POST completed activity with new start & end
+    const actB2 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs',
+        payload: {
+          activityName: 'Late Morning Task',
+          kind: 'draining',
+          activityDate: todayNz,
+          startedAt: t1100,
+          endedAt: t1200,
+          startFatigueCheckIn: { mode: 'new', fatigueLevel: 4 },
+          endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    expect(actB2.startFatigueEntry?.occurredAt).toBe(t1100);
+    expect(actB2.endFatigueEntry?.occurredAt).toBe(t1200);
+
+    // Scenario B3: Start Now with earlier startedAt (13:00), no start check-in -> Finish with endedAt (14:00) & new start + end
+    const startedB3 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs/start',
+        payload: {
+          activityName: 'Afternoon Call',
+          kind: 'draining',
+          startedAt: t1300,
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    const finishedB3 = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/activity-logs/${startedB3.id}/finish`,
+        payload: {
+          endedAt: t1400,
+          startFatigueCheckIn: { mode: 'new', fatigueLevel: 4 },
+          endFatigueCheckIn: { mode: 'new', fatigueLevel: 7 },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    expect(finishedB3.startFatigueEntry?.occurredAt).toBe(t1300);
+    expect(finishedB3.endFatigueEntry?.occurredAt).toBe(t1400);
+
+    // Also verify POST /start with custom startedAt + inline start check-in sets occurredAt = startedAt
+    const startedWithCheckIn = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs/start',
+        payload: {
+          activityName: 'Quick Stretch',
+          kind: 'restorative',
+          startedAt: t1500,
+          startFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    expect(startedWithCheckIn.startFatigueEntry?.occurredAt).toBe(t1500);
+    await app.inject({ method: 'DELETE', url: `/api/v1/activity-logs/${startedWithCheckIn.id}` });
+
+    // Scenario B4: POST completed with new start + existing end at 16:00
+    const existingEndB4 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: { fatigueLevel: 5, entryDate: todayNz, occurredAt: t1600 },
+      })
+    ).json<FatigueEntry>();
+    const actB4 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs',
+        payload: {
+          activityName: 'Reading',
+          kind: 'neutral',
+          activityDate: todayNz,
+          startedAt: t1500,
+          endedAt: t1600,
+          startFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
+          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: existingEndB4.id },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    expect(actB4.startFatigueEntry?.occurredAt).toBe(t1500);
+
+    // Scenario B5: Untimed today activity with different timeOfDay bucket -> occurredAt is null (no false warning)
+    const actB5 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs',
+        payload: {
+          activityName: 'Untimed Chores',
+          kind: 'draining',
+          activityDate: todayNz,
+          timeOfDay: differentTod,
+          startFatigueCheckIn: { mode: 'new', fatigueLevel: 3 },
+          endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    expect(actB5.startFatigueEntry?.occurredAt).toBeNull();
+    expect(actB5.endFatigueEntry?.occurredAt).toBeNull();
+
+    // Scenario B6: Yesterday timed activity -> check-in gets yesterday's 09:00 occurredAt; untimed yesterday -> null
+    const y0900 = nzDateAndTimeToIso(yesterdayNz, '09:00');
+    const y1000 = nzDateAndTimeToIso(yesterdayNz, '10:00');
+    const actB6 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/activity-logs',
+        payload: {
+          activityName: 'Yesterday Walk',
+          kind: 'draining',
+          activityDate: yesterdayNz,
+          startedAt: y0900,
+          endedAt: y1000,
+          endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
+        },
+      })
+    ).json<ActivityLogMutationResponse>().activity;
+    const patchedB6 = (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/activity-logs/${actB6.id}`,
+        payload: { startFatigueCheckIn: { mode: 'new', fatigueLevel: 4 } },
+      })
+    ).json<ActivityLog>();
+    expect(patchedB6.startFatigueEntry?.occurredAt).toBe(y0900);
+    expect(patchedB6.endFatigueEntry?.occurredAt).toBe(y1000);
+
+    // Entire chronology check across yesterday + today MUST report 0 issues!
+    const chronRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/data-checks/chronology?from=${yesterdayNz}&to=${todayNz}`,
+    });
+    expect(chronRes.statusCode).toBe(200);
+    expect(chronRes.json<ChronologyCheckResponse>().summary.totalIssues).toBe(0);
+  });
+
+  it('supports standalone fatigue occurredAt defaults, editing, clearing, cross-day rejection, and occurredAt ordering', async () => {
+    const todayNz = getNzDateString();
+    const yesterdayNz = addCalendarDays(todayNz, -1);
+    const nowTod = deriveTimeOfDay();
+    const differentTod: TimeOfDay = nowTod === 'morning' ? 'evening' : 'morning';
+
+    // 1. Live standalone check-in (today + current bucket) -> occurredAt defaults to now
+    const live = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: { fatigueLevel: 5 },
+      })
+    ).json<FatigueEntry>();
+    expect(live.occurredAt).not.toBeNull();
+    expect(getNzDateString(new Date(live.occurredAt!))).toBe(todayNz);
+
+    // 2. Earlier-bucket today without explicit occurredAt -> occurredAt is null (no false mismatch)
+    const bucketOnly = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: { fatigueLevel: 4, entryDate: todayNz, timeOfDay: differentTod },
+      })
+    ).json<FatigueEntry>();
+    expect(bucketOnly.occurredAt).toBeNull();
+
+    // 3. Prior-day retroactive without explicit occurredAt -> occurredAt is null
+    const priorDay = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: { fatigueLevel: 6, entryDate: yesterdayNz, timeOfDay: 'morning' },
+      })
+    ).json<FatigueEntry>();
+    expect(priorDay.occurredAt).toBeNull();
+
+    // 4. Cross-day occurredAt rejected with 400 on POST & PATCH
+    const badPost = await app.inject({
+      method: 'POST',
+      url: '/api/v1/fatigue-entries',
+      payload: {
+        fatigueLevel: 5,
+        entryDate: todayNz,
+        occurredAt: nzDateAndTimeToIso(yesterdayNz, '09:00'),
+      },
+    });
+    expect(badPost.statusCode).toBe(400);
+
+    const badPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/fatigue-entries/${live.id}`,
+      payload: { occurredAt: nzDateAndTimeToIso(yesterdayNz, '09:00') },
+    });
+    expect(badPatch.statusCode).toBe(400);
+
+    // 5. PATCH occurredAt updates domain time while preserving immutable recordedAt
+    const t0830 = nzDateAndTimeToIso(todayNz, '08:30');
+    const updated = (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/fatigue-entries/${live.id}`,
+        payload: { occurredAt: t0830, timeOfDay: 'morning' },
+      })
+    ).json<FatigueEntry>();
+    expect(updated.occurredAt).toBe(t0830);
+    expect(updated.recordedAt).toBe(live.recordedAt);
+
+    // 6. PATCH entryDate without explicit occurredAt clears stale occurredAt to null
+    const movedDay = (
+      await app.inject({
+        method: 'PATCH',
+        url: `/api/v1/fatigue-entries/${live.id}`,
+        payload: { entryDate: yesterdayNz },
+      })
+    ).json<FatigueEntry>();
+    expect(movedDay.entryDate).toBe(yesterdayNz);
+    expect(movedDay.occurredAt).toBeNull();
+    expect(movedDay.recordedAt).toBe(live.recordedAt);
+
+    // 7. GET /api/v1/fatigue-entries sorts by entry_date DESC, occurred_at DESC NULLS LAST
+    const earlyToday = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: {
+          fatigueLevel: 3,
+          entryDate: todayNz,
+          occurredAt: nzDateAndTimeToIso(todayNz, '08:00'),
+        },
+      })
+    ).json<FatigueEntry>();
+    const lateToday = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: {
+          fatigueLevel: 7,
+          entryDate: todayNz,
+          occurredAt: nzDateAndTimeToIso(todayNz, '15:00'),
+        },
+      })
+    ).json<FatigueEntry>();
+    // Create a chronologically earlier check-in AFTER lateToday to verify sort uses occurredAt, not recordedAt
+    const midToday = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/fatigue-entries',
+        payload: {
+          fatigueLevel: 5,
+          entryDate: todayNz,
+          occurredAt: nzDateAndTimeToIso(todayNz, '11:30'),
+        },
+      })
+    ).json<FatigueEntry>();
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/fatigue-entries?from=${todayNz}&to=${todayNz}`,
+    });
+    expect(listRes.statusCode).toBe(200);
+    const ids = listRes.json<{ items: FatigueEntry[] }>().items.map((e) => e.id);
+    expect(ids).toEqual([lateToday.id, midToday.id, earlyToday.id, bucketOnly.id]);
   });
 });

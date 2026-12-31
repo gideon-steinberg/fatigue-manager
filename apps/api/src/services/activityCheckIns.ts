@@ -1,9 +1,11 @@
 import { desc, eq, inArray, or } from 'drizzle-orm';
-import type {
-  ActivityCheckInInput,
-  ActivityLog,
-  LinkedActivityRef,
-  TimeOfDay,
+import {
+  deriveTimeOfDay,
+  getNzDateString,
+  type ActivityCheckInInput,
+  type ActivityLog,
+  type LinkedActivityRef,
+  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import {
@@ -34,9 +36,21 @@ export class SameCheckInConflictError extends Error {
   }
 }
 
+export class InvalidCheckInOccurredAtError extends Error {
+  readonly fieldPath: 'startFatigueCheckIn' | 'endFatigueCheckIn';
+
+  constructor(entryDate: string, fieldPath: 'startFatigueCheckIn' | 'endFatigueCheckIn') {
+    super(`Check-in occurredAt must fall on activityDate (${entryDate}) in Pacific/Auckland time`);
+    this.name = 'InvalidCheckInOccurredAtError';
+    this.fieldPath = fieldPath;
+  }
+}
+
 export interface CheckInFallbackContext {
   entryDate: string;
   timeOfDay: TimeOfDay;
+  occurredAt: Date | null;
+  fieldPath: 'startFatigueCheckIn' | 'endFatigueCheckIn';
 }
 
 export interface ResolvedCheckIn {
@@ -62,11 +76,33 @@ export async function resolveActivityCheckIn(
     return { row: existing, created: false };
   }
 
+  let resolvedOccurredAt: Date | null;
+  if (input.occurredAt !== undefined) {
+    if (input.occurredAt === null) {
+      resolvedOccurredAt = null;
+    } else {
+      const parsed = new Date(input.occurredAt);
+      if (getNzDateString(parsed) !== fallback.entryDate) {
+        throw new InvalidCheckInOccurredAtError(fallback.entryDate, fallback.fieldPath);
+      }
+      resolvedOccurredAt = parsed;
+    }
+  } else {
+    resolvedOccurredAt = fallback.occurredAt;
+  }
+
+  const resolvedTimeOfDay: TimeOfDay =
+    input.timeOfDay ??
+    (input.occurredAt && resolvedOccurredAt
+      ? deriveTimeOfDay(resolvedOccurredAt)
+      : fallback.timeOfDay);
+
   const [inserted] = await tx
     .insert(fatigueEntries)
     .values({
       entryDate: fallback.entryDate,
-      timeOfDay: input.timeOfDay ?? fallback.timeOfDay,
+      occurredAt: resolvedOccurredAt,
+      timeOfDay: resolvedTimeOfDay,
       fatigueLevel: input.fatigueLevel,
       isCrashFlare: input.isCrashFlare ?? false,
       notes: normalizeOptionalText(input.notes),

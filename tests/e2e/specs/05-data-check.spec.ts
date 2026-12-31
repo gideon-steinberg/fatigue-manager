@@ -197,4 +197,89 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
     await page.reload();
     await expect(page.getByTestId('data-check-all-clear')).toBeVisible();
   });
+
+  test('stamps inline starting check-in with activity startedAt (Scenario A) and allows repairing check-in occurredAt from /data-check', async ({
+    page,
+    request,
+  }) => {
+    const todayNz = getTodayNz();
+
+    // Seed an earlier-today activity (09:00-10:00) with ending check-in at 10:00 and NO start check-in
+    const endCheckIn = (await (
+      await request.post('/api/v1/fatigue-entries', {
+        data: {
+          fatigueLevel: 6,
+          entryDate: todayNz,
+          occurredAt: nzToIso(todayNz, '10:00'),
+          timeOfDay: 'morning',
+        },
+      })
+    ).json()) as { id: string };
+
+    const seededActivity = (await (
+      await request.post('/api/v1/activity-logs', {
+        data: {
+          activityName: 'Morning Walk',
+          kind: 'draining',
+          activityDate: todayNz,
+          startedAt: nzToIso(todayNz, '09:00'),
+          endedAt: nzToIso(todayNz, '10:00'),
+          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: endCheckIn.id },
+        },
+      })
+    ).json()) as { activity: { id: string } };
+
+    // Open /today, edit Morning Walk to add a NEW starting fatigue check-in (3)
+    await page.goto('/today');
+    await page
+      .getByTestId(`today-activity-item-${seededActivity.activity.id}`)
+      .getByRole('button', { name: 'Edit Morning Walk' })
+      .click();
+    await expect(page.getByTestId('edit-activity-modal')).toBeVisible();
+    await page.getByTestId('edit-activity-start-checkin-toggle').click();
+    await page.getByTestId('edit-activity-start-checkin-level-3').click();
+    await page.getByTestId('save-edit-activity').click();
+    await expect(page.getByTestId('edit-activity-modal')).toHaveCount(0);
+
+    // Feed must order: 09:00 Start -> 09:00-10:00 Morning Walk -> 10:00 End
+    const feedItems = page.locator('[data-testid="today-log-feed"] ul > li');
+    await expect(feedItems).toHaveCount(3);
+    await expect(feedItems.nth(0)).toContainText('09:00');
+    await expect(feedItems.nth(0)).toContainText('Fatigue 3');
+    await expect(feedItems.nth(0)).toContainText('Start · Morning Walk');
+    await expect(feedItems.nth(1)).toContainText('09:00–10:00');
+    await expect(feedItems.nth(1)).toContainText('Morning Walk');
+    await expect(feedItems.nth(2)).toContainText('10:00');
+    await expect(feedItems.nth(2)).toContainText('Fatigue 6');
+    await expect(feedItems.nth(2)).toContainText('End · Morning Walk');
+
+    // Navigate to /data-check -> must be All clear (0 issues)
+    await page.getByRole('link', { name: 'Data Check', exact: true }).click();
+    await expect(page.getByTestId('data-check-all-clear')).toBeVisible();
+
+    // Now create a standalone check-in with mismatched occurredAt vs timeOfDay (09:30 tagged Evening)
+    // and repair it directly from /data-check using EditFatigueModal's time field
+    const mismatchEntry = (await (
+      await request.post('/api/v1/fatigue-entries', {
+        data: {
+          fatigueLevel: 5,
+          entryDate: todayNz,
+          occurredAt: nzToIso(todayNz, '09:30'),
+          timeOfDay: 'evening',
+          notes: 'Needs time fix',
+        },
+      })
+    ).json()) as { id: string };
+
+    await page.getByTestId('data-check-refresh-btn').click();
+    const mismatchCard = page.locator('[data-issue-code="fatigue_time_of_day_mismatch"]');
+    await expect(mismatchCard).toBeVisible();
+    await mismatchCard.getByTestId(`data-check-edit-fatigue-${mismatchEntry.id}`).click();
+    await expect(page.getByTestId('edit-fatigue-modal')).toBeVisible();
+    await page.getByLabel('Edit fatigue time', { exact: true }).fill('18:30');
+    await expect(page.getByLabel('Edit fatigue time of day')).toHaveValue('evening');
+    await page.getByTestId('save-edit-fatigue').click();
+
+    await expect(page.getByTestId('data-check-all-clear')).toBeVisible();
+  });
 });

@@ -30,11 +30,10 @@ const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
 };
 
 function formatCheckInMeta(entry: FatigueEntry): string {
-  const recordedDate = getNzDateString(new Date(entry.recordedAt));
   const dateLabel = formatDateShort(entry.entryDate);
   const todLabel = TIME_OF_DAY_LABELS[entry.timeOfDay];
-  if (recordedDate === entry.entryDate) {
-    return `${dateLabel} · ${formatTime24h(entry.recordedAt)} (${todLabel})`;
+  if (entry.occurredAt) {
+    return `${dateLabel} · ${formatTime24h(entry.occurredAt)} (${todLabel})`;
   }
   return `${dateLabel} · ${todLabel}`;
 }

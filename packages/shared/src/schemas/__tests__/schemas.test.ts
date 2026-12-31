@@ -14,8 +14,10 @@ import {
   ListActivityLogsQuerySchema,
   StartActivityLogSchema,
   UpdateActivityLogSchema,
+  UpdateFatigueEntrySchema,
   UpdateSettingsSchema,
   UserSettingsSchema,
+  nzDateAndTimeToIso,
 } from '../../index.js';
 
 const SAMPLE_UUID_1 = '11111111-1111-4111-8111-111111111111';
@@ -38,6 +40,57 @@ describe('Shared Zod schemas', () => {
 
     const parsed = CreateFatigueEntrySchema.parse({ fatigueLevel: 7 });
     expect(parsed.isCrashFlare).toBe(false);
+
+    // occurredAt same-day Pacific/Auckland validation
+    expect(
+      CreateFatigueEntrySchema.safeParse({
+        fatigueLevel: 5,
+        entryDate: '2026-12-30',
+        occurredAt: nzDateAndTimeToIso('2026-12-30', '09:15'),
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateFatigueEntrySchema.safeParse({
+        fatigueLevel: 5,
+        entryDate: '2026-12-30',
+        occurredAt: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateFatigueEntrySchema.safeParse({
+        fatigueLevel: 5,
+        entryDate: '2026-12-30',
+        occurredAt: nzDateAndTimeToIso('2026-12-29', '23:30'),
+      }).success,
+    ).toBe(false);
+
+    expect(
+      UpdateFatigueEntrySchema.safeParse({
+        entryDate: '2026-12-30',
+        occurredAt: nzDateAndTimeToIso('2026-12-30', '14:00'),
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdateFatigueEntrySchema.safeParse({
+        entryDate: '2026-12-30',
+        occurredAt: nzDateAndTimeToIso('2026-12-31', '00:15'),
+      }).success,
+    ).toBe(false);
+    expect(UpdateFatigueEntrySchema.safeParse({ occurredAt: null }).success).toBe(true);
+
+    // Inline check-in occurredAt must match activityDate when provided
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Walk',
+        kind: 'draining',
+        activityDate: '2026-12-30',
+        endFatigueCheckIn: {
+          mode: 'new',
+          fatigueLevel: 6,
+          occurredAt: nzDateAndTimeToIso('2026-12-31', '09:00'),
+        },
+      }).success,
+    ).toBe(false);
   });
 
   it('validates settings, health, and error envelope schemas', () => {

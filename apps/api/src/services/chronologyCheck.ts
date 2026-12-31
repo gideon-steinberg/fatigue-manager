@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, type SQL } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import {
   deriveTimeOfDay,
   formatActivityTimeRange,
@@ -17,8 +17,6 @@ import type { DbClient } from '../db/client.js';
 import { activityLogs, fatigueEntries } from '../db/schema.js';
 import { serializeFatigueEntry } from '../db/serializers.js';
 import { fetchLinkedActivitiesByFatigueIds, hydrateActivityLogs } from './activityCheckIns.js';
-
-const INLINE_CREATION_TOLERANCE_MS = 5_000;
 
 const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
   morning: 'Morning',
@@ -48,15 +46,20 @@ function isEarlyMorningIso(iso: string | null | undefined): boolean {
   return hour < 5;
 }
 
-function isSameDayRecorded(entry: { entryDate: string; recordedAt: string }): boolean {
-  return getNzDateString(new Date(entry.recordedAt)) === entry.entryDate;
+function hasValidSameDayOccurredAt(entry: {
+  entryDate: string;
+  occurredAt: string | null;
+}): boolean {
+  return (
+    entry.occurredAt !== null && getNzDateString(new Date(entry.occurredAt)) === entry.entryDate
+  );
 }
 
 function formatCheckInWhen(entry: FatigueEntry): string {
   const datePart = formatDateShort(entry.entryDate);
   const todPart = TIME_OF_DAY_LABELS[entry.timeOfDay];
-  if (isSameDayRecorded(entry)) {
-    return `${datePart}, ${formatTime24h(entry.recordedAt)} (${todPart})`;
+  if (entry.occurredAt) {
+    return `${datePart}, ${formatTime24h(entry.occurredAt)} (${todPart})`;
   }
   return `${datePart} (${todPart})`;
 }
@@ -88,38 +91,12 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
 
   const issues: ChronologyIssue[] = [];
 
-  // Track legitimate activity-derived time-of-day buckets per linked check-in ID so
-  // retroactive same-day activity check-ins do not trigger false fatigue_time_of_day_mismatch warnings.
-  const validActivityBucketsByFatigueId = new Map<string, Set<TimeOfDay>>();
-  const addValidBucket = (fatigueId: string | null, tod: TimeOfDay) => {
-    if (!fatigueId) {
-      return;
-    }
-    let set = validActivityBucketsByFatigueId.get(fatigueId);
-    if (!set) {
-      set = new Set<TimeOfDay>();
-      validActivityBucketsByFatigueId.set(fatigueId, set);
-    }
-    set.add(tod);
-  };
-
   for (const activity of completedActivities) {
     const startDateNz = activity.startedAt ? getNzDateString(new Date(activity.startedAt)) : null;
     const endDateNz = activity.endedAt ? getNzDateString(new Date(activity.endedAt)) : null;
     const startMatchesActivityDate = startDateNz === null || startDateNz === activity.activityDate;
     const endMatchesActivityDate = endDateNz === null || endDateNz === activity.activityDate;
     const hasTimestampDateMismatch = !startMatchesActivityDate || !endMatchesActivityDate;
-
-    if (activity.startedAt && startMatchesActivityDate) {
-      const startBucket = deriveTimeOfDay(new Date(activity.startedAt));
-      addValidBucket(activity.startFatigueEntryId, startBucket);
-      if (!activity.endedAt) {
-        addValidBucket(activity.endFatigueEntryId, startBucket);
-      }
-    }
-    if (activity.endedAt && endMatchesActivityDate) {
-      addValidBucket(activity.endFatigueEntryId, deriveTimeOfDay(new Date(activity.endedAt)));
-    }
 
     const startEntry = activity.startFatigueEntryId
       ? (allFatigueById.get(activity.startFatigueEntryId) ?? null)
@@ -203,19 +180,21 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
 
     // 4. Start check-in after end check-in
     if (startEntry && endEntry) {
-      const earlyStart = isEarlyMorningIso(activity.startedAt);
-      const earlyEnd = isEarlyMorningIso(activity.endedAt ?? activity.startedAt);
+      const earlyStart = isEarlyMorningIso(startEntry.occurredAt ?? activity.startedAt);
+      const earlyEnd = isEarlyMorningIso(
+        endEntry.occurredAt ?? activity.endedAt ?? activity.startedAt,
+      );
 
       let startAfterEnd = false;
       if (startEntry.entryDate > endEntry.entryDate) {
         startAfterEnd = true;
       } else if (startEntry.entryDate === endEntry.entryDate) {
-        if (isSameDayRecorded(startEntry) && isSameDayRecorded(endEntry)) {
-          const startRecordedMs = new Date(startEntry.recordedAt).getTime();
-          const endRecordedMs = new Date(endEntry.recordedAt).getTime();
-          if (startRecordedMs > endRecordedMs) {
+        if (hasValidSameDayOccurredAt(startEntry) && hasValidSameDayOccurredAt(endEntry)) {
+          const startOccurredMs = new Date(startEntry.occurredAt!).getTime();
+          const endOccurredMs = new Date(endEntry.occurredAt!).getTime();
+          if (startOccurredMs > endOccurredMs) {
             startAfterEnd = true;
-          } else if (startRecordedMs === endRecordedMs) {
+          } else if (startOccurredMs === endOccurredMs) {
             startAfterEnd =
               timeOfDayRank(startEntry.timeOfDay, earlyStart) >
               timeOfDayRank(endEntry.timeOfDay, earlyEnd);
@@ -246,7 +225,6 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
     if (activity.startedAt && !hasTimestampDateMismatch) {
       const activityStartMs = new Date(activity.startedAt).getTime();
       const activityEndMs = activity.endedAt ? new Date(activity.endedAt).getTime() : null;
-      const activityCreatedMs = new Date(activity.createdAt).getTime();
       const startTod = deriveTimeOfDay(new Date(activity.startedAt));
       const endTod = activity.endedAt ? deriveTimeOfDay(new Date(activity.endedAt)) : startTod;
       const earlyStart = isEarlyMorningIso(activity.startedAt);
@@ -256,19 +234,15 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
         formatTime24h(activity.startedAt);
 
       if (startEntry && startEntry.entryDate === activity.activityDate) {
+        const startCheckInEarly = isEarlyMorningIso(startEntry.occurredAt ?? activity.startedAt);
         const startTodAfterActivity =
-          timeOfDayRank(startEntry.timeOfDay, earlyStart) > timeOfDayRank(endTod, earlyEnd);
-        const startRecordedMs = new Date(startEntry.recordedAt).getTime();
-        const startCreatedMs = new Date(startEntry.createdAt).getTime();
-        const createdInlineWithActivity =
-          Math.abs(startCreatedMs - activityCreatedMs) < INLINE_CREATION_TOLERANCE_MS;
-        const independentStartRecordedAfterEnd =
-          isSameDayRecorded(startEntry) &&
+          timeOfDayRank(startEntry.timeOfDay, startCheckInEarly) > timeOfDayRank(endTod, earlyEnd);
+        const startOccurredAfterEnd =
+          hasValidSameDayOccurredAt(startEntry) &&
           activityEndMs !== null &&
-          !createdInlineWithActivity &&
-          startRecordedMs > activityEndMs;
+          new Date(startEntry.occurredAt!).getTime() > activityEndMs;
 
-        if (startTodAfterActivity || independentStartRecordedAfterEnd) {
+        if (startTodAfterActivity || startOccurredAfterEnd) {
           issues.push({
             id: `checkin_time_conflicts_with_activity:${activity.id}:start:${startEntry.id}`,
             code: 'checkin_time_conflicts_with_activity',
@@ -284,12 +258,16 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
       }
 
       if (endEntry && endEntry.entryDate === activity.activityDate) {
+        const endCheckInEarly = isEarlyMorningIso(
+          endEntry.occurredAt ?? activity.endedAt ?? activity.startedAt,
+        );
         const endTodBeforeActivity =
-          timeOfDayRank(endEntry.timeOfDay, earlyStart) < timeOfDayRank(startTod, earlyStart);
-        const endRecordedBeforeStart =
-          isSameDayRecorded(endEntry) && new Date(endEntry.recordedAt).getTime() < activityStartMs;
+          timeOfDayRank(endEntry.timeOfDay, endCheckInEarly) < timeOfDayRank(startTod, earlyStart);
+        const endOccurredBeforeStart =
+          hasValidSameDayOccurredAt(endEntry) &&
+          new Date(endEntry.occurredAt!).getTime() < activityStartMs;
 
-        if (endTodBeforeActivity || endRecordedBeforeStart) {
+        if (endTodBeforeActivity || endOccurredBeforeStart) {
           issues.push({
             id: `checkin_time_conflicts_with_activity:${activity.id}:end:${endEntry.id}`,
             code: 'checkin_time_conflicts_with_activity',
@@ -363,16 +341,28 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
     }
   }
 
-  // 7. Same-day non-retroactive fatigue check-ins whose recordedAt disagrees with timeOfDay
+  // 7. Timed fatigue check-ins whose occurredAt disagrees with entryDate or timeOfDay
   for (const entry of input.fatigueEntries) {
-    if (!isSameDayRecorded(entry)) {
+    if (!entry.occurredAt) {
       continue;
     }
-    const derivedTod = deriveTimeOfDay(new Date(entry.recordedAt));
+    const occurredDateNz = getNzDateString(new Date(entry.occurredAt));
+    if (occurredDateNz !== entry.entryDate) {
+      issues.push({
+        id: `fatigue_timestamp_date_mismatch:${entry.id}`,
+        code: 'fatigue_timestamp_date_mismatch',
+        severity: 'error',
+        date: entry.entryDate,
+        title: 'Check-in timestamp outside entry date',
+        message: `Fatigue ${entry.fatigueLevel} is dated ${formatDateShort(entry.entryDate)}, but its time falls on ${formatDateShort(occurredDateNz)} (${formatTime24h(entry.occurredAt)}).`,
+        timesAreEstimated: false,
+        activities: [],
+        fatigueEntries: [entry],
+      });
+      continue;
+    }
+    const derivedTod = deriveTimeOfDay(new Date(entry.occurredAt));
     if (derivedTod === entry.timeOfDay) {
-      continue;
-    }
-    if (validActivityBucketsByFatigueId.get(entry.id)?.has(entry.timeOfDay)) {
       continue;
     }
     issues.push({
@@ -380,8 +370,8 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
       code: 'fatigue_time_of_day_mismatch',
       severity: 'warning',
       date: entry.entryDate,
-      title: 'Check-in time of day disagrees with recorded time',
-      message: `Fatigue ${entry.fatigueLevel} on ${formatDateShort(entry.entryDate)} was recorded at ${formatTime24h(entry.recordedAt)} (${TIME_OF_DAY_LABELS[derivedTod]}), but is tagged as ${TIME_OF_DAY_LABELS[entry.timeOfDay]}.`,
+      title: 'Check-in time of day disagrees with check-in time',
+      message: `Fatigue ${entry.fatigueLevel} on ${formatDateShort(entry.entryDate)} has time ${formatTime24h(entry.occurredAt)} (${TIME_OF_DAY_LABELS[derivedTod]}), but is tagged as ${TIME_OF_DAY_LABELS[entry.timeOfDay]}.`,
       timesAreEstimated: false,
       activities: [],
       fatigueEntries: [entry],
@@ -446,7 +436,11 @@ export async function runChronologyCheck(
     .select()
     .from(fatigueEntries)
     .where(fatigueConditions.length > 0 ? and(...fatigueConditions) : undefined)
-    .orderBy(desc(fatigueEntries.entryDate), desc(fatigueEntries.recordedAt));
+    .orderBy(
+      desc(fatigueEntries.entryDate),
+      sql`${fatigueEntries.occurredAt} DESC NULLS LAST`,
+      desc(fatigueEntries.recordedAt),
+    );
 
   const rangeFatigueIds = new Set(rangeFatigueRows.map((r) => r.id));
   const extraLinkedIds = new Set<string>();

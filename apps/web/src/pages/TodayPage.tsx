@@ -65,8 +65,7 @@ type FeedItem =
     };
 
 function getFatigueClockTime(entry: FatigueEntry): string | null {
-  const recordedDateNz = getNzDateString(new Date(entry.recordedAt));
-  return recordedDateNz === entry.entryDate ? formatTime24h(entry.recordedAt) : null;
+  return entry.occurredAt ? formatTime24h(entry.occurredAt) : null;
 }
 
 export function TodayPage() {
@@ -119,10 +118,9 @@ export function TodayPage() {
   const feedItems = useMemo<FeedItem[]>(() => {
     const items: FeedItem[] = [];
     for (const entry of fatigueList) {
-      const sameDayClock = getFatigueClockTime(entry) !== null;
       items.push({
         type: 'fatigue',
-        sortKey: sameDayClock ? new Date(entry.recordedAt).getTime() : Number.MAX_SAFE_INTEGER,
+        sortKey: entry.occurredAt ? new Date(entry.occurredAt).getTime() : Number.MAX_SAFE_INTEGER,
         fallbackRank: TIME_OF_DAY_ORDER[entry.timeOfDay],
         createdMs: new Date(entry.createdAt).getTime(),
         entry,
@@ -143,6 +141,42 @@ export function TodayPage() {
       }
       if (a.fallbackRank !== b.fallbackRank) {
         return a.fallbackRank - b.fallbackRank;
+      }
+      if (a.type === 'fatigue' && b.type === 'activity') {
+        if (b.log.startFatigueEntryId === a.entry.id) {
+          return -1;
+        }
+        if (b.log.endFatigueEntryId === a.entry.id) {
+          return 1;
+        }
+      } else if (a.type === 'activity' && b.type === 'fatigue') {
+        if (a.log.startFatigueEntryId === b.entry.id) {
+          return 1;
+        }
+        if (a.log.endFatigueEntryId === b.entry.id) {
+          return -1;
+        }
+      } else if (a.type === 'fatigue' && b.type === 'fatigue') {
+        const aStartsSame = a.entry.linkedActivities.some(
+          (ref) =>
+            ref.role === 'start' &&
+            b.entry.linkedActivities.some(
+              (other) => other.activityLogId === ref.activityLogId && other.role === 'end',
+            ),
+        );
+        if (aStartsSame) {
+          return -1;
+        }
+        const bStartsSame = b.entry.linkedActivities.some(
+          (ref) =>
+            ref.role === 'start' &&
+            a.entry.linkedActivities.some(
+              (other) => other.activityLogId === ref.activityLogId && other.role === 'end',
+            ),
+        );
+        if (bStartsSame) {
+          return 1;
+        }
       }
       return a.createdMs - b.createdMs;
     });
