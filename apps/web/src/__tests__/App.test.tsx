@@ -121,9 +121,15 @@ describe('Phase 1.5 Web Application', () => {
     expect(screen.getByTestId('library-tab-events')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('renders Timeline Day / 7-Day Week switcher and navigation controls on /timeline', () => {
+  it('renders Timeline List | Chart toggle, hides Day | 7-Day Week in Chart mode, and restores it in List mode', () => {
     renderAt('/timeline');
     expect(screen.getByRole('heading', { name: 'Timeline' })).toBeInTheDocument();
+
+    const listBtn = screen.getByTestId('timeline-view-list');
+    const chartBtn = screen.getByTestId('timeline-view-chart');
+    expect(listBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(chartBtn).toHaveAttribute('aria-pressed', 'false');
+
     const weekBtn = screen.getByTestId('timeline-mode-week');
     const dayBtn = screen.getByTestId('timeline-mode-day');
     expect(weekBtn).toHaveAttribute('aria-pressed', 'true');
@@ -132,9 +138,23 @@ describe('Phase 1.5 Web Application', () => {
     fireEvent.click(dayBtn);
     expect(dayBtn).toHaveAttribute('aria-pressed', 'true');
     expect(weekBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('timeline-prev')).toBeInTheDocument();
+
+    // Switch to Chart mode -> Day | 7-Day Week hidden, single-day navigation active, wide layout enabled
+    fireEvent.click(chartBtn);
+    expect(chartBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(listBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('layout-content-container')).toHaveAttribute('data-wide', 'true');
+    expect(screen.queryByTestId('timeline-mode-day')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('timeline-mode-week')).not.toBeInTheDocument();
+    expect(screen.getByTestId('timeline-prev')).toHaveAttribute('aria-label', 'Previous day');
+    expect(screen.getByTestId('timeline-next')).toHaveAttribute('aria-label', 'Next day');
+
+    // Switch back to List mode -> Day | 7-Day Week restored cleanly and standard width restored
+    fireEvent.click(listBtn);
+    expect(listBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('layout-content-container')).toHaveAttribute('data-wide', 'false');
+    expect(screen.getByTestId('timeline-mode-day')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('timeline-today')).toBeInTheDocument();
-    expect(screen.getByTestId('timeline-next')).toBeInTheDocument();
     expect(screen.getByTestId('timeline-date-picker')).toBeInTheDocument();
   });
 

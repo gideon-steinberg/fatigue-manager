@@ -2,8 +2,8 @@
 
 A personal, locally hosted desktop web application for logging daily fatigue, capacity-draining and restorative activities, day-level non-activity context (such as illness or stress), and upcoming events—designed for **pattern discovery** (identifying energy drains, recovery helpers, confounding daily factors, and immediate or delayed fatigue crashes).
 
-> **Current Phase:** Phase 1.5 Complete — Linked Activity Fatigue Check-Ins & DB Constraint Hardening (**Phase 1.6** Next)  
-> Full daily logging for fatigue check-ins, expected-outcome (`draining`, `restorative`, `neutral`) activity library & logs linked directly to starting/ending fatigue check-ins (instant + calm Start/Finish/Discard), and reusable daily factors & single-day daily context is live and verified. See [Phase 1.5 Stage 2 Completion Report](docs/completion-reports/phase-1.5-stage-2-completion-report.md) and the updated Phases 1.6–7 roadmap in [Project Scaffolding & Roadmap](docs/project-scaffolding.md).
+> **Current Phase:** Phase 3.1 Complete — MVP + Graphical Single-Day Timeline View (**Phase 4** Printable A4 Weekly PDF Export Next)  
+> Full MVP daily logging (fatigue check-ins, expected-outcome activity library & linked check-in logs, daily context, chronological data checker, single-day upcoming events & post-event conversion, unified Timeline List & single-day Graphical Chart views, persisted light/dark theme, one-way JSON/CSV exports, and Antigravity read-only SQL access) is live and verified. See [Phase 3.1 Completion Report](docs/completion-reports/phase-3.1-completion-report.md) and the roadmap in [Project Scaffolding & Roadmap](docs/project-scaffolding.md).
 
 ---
 
@@ -30,6 +30,10 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 | Phase 1 | [Phase 1 Completion Report](docs/completion-reports/phase-1-completion-report.md) | Complete (2026-12-31) |
 | Phase 1.5 (Stage 1) | [Phase 1.5 Stage 1 Completion Report](docs/completion-reports/phase-1.5-stage-1-completion-report.md) | Complete (2026-12-31) |
 | Phase 1.5 (Stage 2) | [Phase 1.5 Stage 2 Completion Report](docs/completion-reports/phase-1.5-stage-2-completion-report.md) | Complete (2026-12-31) |
+| Phase 1.6 | [Phase 1.6 Completion Report](docs/completion-reports/phase-1.6-completion-report.md) | Complete (2026-12-31) |
+| Phase 2 | [Phase 2 Completion Report](docs/completion-reports/phase-2-completion-report.md) | Complete (2027-01-01) |
+| Phase 3 | [Phase 3 Completion Report](docs/completion-reports/phase-3-completion-report.md) | Complete (2027-01-01) |
+| Phase 3.1 | [Phase 3.1 Completion Report](docs/completion-reports/phase-3.1-completion-report.md) | Complete (2027-01-01) |
 
 ### Architecture Decision Records (ADRs)
 

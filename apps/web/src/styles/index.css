@@ -28,6 +28,7 @@
   --fatigue-mid-soft: #faf3e4;
   --fatigue-high: #b85842;
   --fatigue-high-soft: #fbede9;
+  --chart-grid: #e6ebf1;
 }
 
 [data-theme='dark'] {
@@ -58,6 +59,7 @@
   --fatigue-mid-soft: #342b1c;
   --fatigue-high: #df8d6f;
   --fatigue-high-soft: #362521;
+  --chart-grid: #273140;
 }
 
 html,

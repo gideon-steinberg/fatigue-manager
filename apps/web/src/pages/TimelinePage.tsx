@@ -1,5 +1,16 @@
-import { useMemo, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  LineChart,
+  List,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   addCalendarDays,
   formatActivityTimeRange,
@@ -34,24 +45,40 @@ import { ConvertEventModal } from '../components/ConvertEventModal';
 import { buildSortedDayFeed } from '../components/dayFeedSort';
 import { EditActivityModal } from '../components/EditActivityModal';
 import { EditFatigueModal } from '../components/EditFatigueModal';
+import type { LayoutOutletContext } from '../components/Layout';
+import { TimelineDayChart } from '../components/TimelineDayChart';
+import type { ChartTimeWindowMode } from '../components/timelineDayChartModel';
 import { useToast } from '../components/ToastProvider';
 
 type TimelineMode = 'week' | 'day';
+type TimelineViewMode = 'list' | 'chart';
 
 export function TimelinePage() {
   const todayNz = getNzDateString();
   const { showToast } = useToast();
+  const layoutContext = useOutletContext<LayoutOutletContext | null>();
 
+  const [viewMode, setViewMode] = useState<TimelineViewMode>('list');
   const [mode, setMode] = useState<TimelineMode>('week');
   const [anchorDate, setAnchorDate] = useState<string>(todayNz);
+  const [chartTimeWindowMode, setChartTimeWindowMode] = useState<ChartTimeWindowMode>('daytime');
+
+  useEffect(() => {
+    layoutContext?.setWideLayout(viewMode === 'chart');
+    return () => {
+      layoutContext?.setWideLayout(false);
+    };
+  }, [layoutContext, viewMode]);
+
+  const isSingleDay = viewMode === 'chart' || mode === 'day';
 
   const range = useMemo(() => {
-    if (mode === 'day') {
+    if (isSingleDay) {
       return { from: anchorDate, to: anchorDate };
     }
     const monday = getStartOfNzWeek(anchorDate);
     return { from: monday, to: addCalendarDays(monday, 6) };
-  }, [mode, anchorDate]);
+  }, [isSingleDay, anchorDate]);
 
   const timelineQuery = useTimeline(range);
   const { data: factorTemplates = [] } = useDailyFactorTemplates();
@@ -91,12 +118,11 @@ export function TimelinePage() {
     return map;
   }, [allTemplates]);
 
-  const rangeLabel =
-    mode === 'day'
-      ? formatDateHeader(range.from)
-      : `${formatDateHeader(range.from)} – ${formatDateHeader(range.to)}`;
+  const rangeLabel = isSingleDay
+    ? formatDateHeader(range.from)
+    : `${formatDateHeader(range.from)} – ${formatDateHeader(range.to)}`;
 
-  const stepDays = mode === 'day' ? 1 : 7;
+  const stepDays = isSingleDay ? 1 : 7;
 
   const openAddContext = (date: string) => {
     setContextError(null);
@@ -177,7 +203,22 @@ export function TimelinePage() {
     }
   };
 
-  const days: TimelineDay[] = timelineQuery.data?.days ?? [];
+  const days: TimelineDay[] = useMemo(
+    () => timelineQuery.data?.days ?? [],
+    [timelineQuery.data?.days],
+  );
+  const activeChartDay: TimelineDay = useMemo(
+    () =>
+      days.find((d) => d.date === anchorDate) ??
+      days[0] ?? {
+        date: anchorDate,
+        dailyContext: [],
+        fatigueEntries: [],
+        activities: [],
+        upcomingEvents: [],
+      },
+    [days, anchorDate],
+  );
 
   return (
     <section aria-labelledby="timeline-heading" className="space-y-6">
@@ -196,10 +237,10 @@ export function TimelinePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Day / 7-Day Week Switcher */}
+          {/* Persistent List / Chart View Toggle */}
           <div
             role="group"
-            aria-label="Timeline view mode"
+            aria-label="Timeline display mode"
             className="inline-flex rounded-lg border p-0.5 text-xs font-medium"
             style={{
               backgroundColor: 'var(--bg-subtle)',
@@ -208,38 +249,80 @@ export function TimelinePage() {
           >
             <button
               type="button"
-              data-testid="timeline-mode-day"
-              aria-pressed={mode === 'day'}
-              onClick={() => setMode('day')}
-              className="rounded-md px-3 py-1.5 transition-colors"
+              data-testid="timeline-view-list"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 transition-colors"
               style={{
-                backgroundColor: mode === 'day' ? 'var(--bg-surface)' : 'transparent',
-                color: mode === 'day' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                backgroundColor: viewMode === 'list' ? 'var(--bg-surface)' : 'transparent',
+                color: viewMode === 'list' ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
             >
-              Day
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>List</span>
             </button>
             <button
               type="button"
-              data-testid="timeline-mode-week"
-              aria-pressed={mode === 'week'}
-              onClick={() => setMode('week')}
-              className="rounded-md px-3 py-1.5 transition-colors"
+              data-testid="timeline-view-chart"
+              aria-pressed={viewMode === 'chart'}
+              onClick={() => setViewMode('chart')}
+              className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 transition-colors"
               style={{
-                backgroundColor: mode === 'week' ? 'var(--bg-surface)' : 'transparent',
-                color: mode === 'week' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                backgroundColor: viewMode === 'chart' ? 'var(--bg-surface)' : 'transparent',
+                color: viewMode === 'chart' ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
             >
-              7-Day Week
+              <LineChart className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chart</span>
             </button>
           </div>
+
+          {/* Day / 7-Day Week Switcher (strictly List mode only) */}
+          {viewMode === 'list' && (
+            <div
+              role="group"
+              aria-label="Timeline view mode"
+              className="inline-flex rounded-lg border p-0.5 text-xs font-medium"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <button
+                type="button"
+                data-testid="timeline-mode-day"
+                aria-pressed={mode === 'day'}
+                onClick={() => setMode('day')}
+                className="rounded-md px-3 py-1.5 transition-colors"
+                style={{
+                  backgroundColor: mode === 'day' ? 'var(--bg-surface)' : 'transparent',
+                  color: mode === 'day' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                Day
+              </button>
+              <button
+                type="button"
+                data-testid="timeline-mode-week"
+                aria-pressed={mode === 'week'}
+                onClick={() => setMode('week')}
+                className="rounded-md px-3 py-1.5 transition-colors"
+                style={{
+                  backgroundColor: mode === 'week' ? 'var(--bg-surface)' : 'transparent',
+                  color: mode === 'week' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                7-Day Week
+              </button>
+            </div>
+          )}
 
           {/* Date Navigation */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               data-testid="timeline-prev"
-              aria-label={mode === 'day' ? 'Previous day' : 'Previous week'}
+              aria-label={isSingleDay ? 'Previous day' : 'Previous week'}
               onClick={() => setAnchorDate((d) => addCalendarDays(d, -stepDays))}
               className="rounded-lg border p-1.5 transition-opacity hover:opacity-80"
               style={{
@@ -264,7 +347,7 @@ export function TimelinePage() {
             <button
               type="button"
               data-testid="timeline-next"
-              aria-label={mode === 'day' ? 'Next day' : 'Next week'}
+              aria-label={isSingleDay ? 'Next day' : 'Next week'}
               onClick={() => setAnchorDate((d) => addCalendarDays(d, stepDays))}
               className="rounded-lg border p-1.5 transition-opacity hover:opacity-80"
               style={{
@@ -295,7 +378,7 @@ export function TimelinePage() {
         </div>
       </header>
 
-      {feedError && (
+      {viewMode === 'list' && feedError && (
         <div
           role="alert"
           data-testid="timeline-feed-error"
@@ -341,6 +424,14 @@ export function TimelinePage() {
         >
           Could not load timeline entries.
         </div>
+      ) : viewMode === 'chart' ? (
+        <TimelineDayChart
+          day={activeChartDay}
+          todayNz={todayNz}
+          timeWindowMode={chartTimeWindowMode}
+          onTimeWindowModeChange={setChartTimeWindowMode}
+          onSwitchToList={() => setViewMode('list')}
+        />
       ) : (
         <div className="space-y-4">
           {days.map((day) => {

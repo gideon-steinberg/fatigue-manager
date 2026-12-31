@@ -1,6 +1,6 @@
 # Fatigue Manager — UI & User Flows
 
-> **Status:** Updated Architecture Baseline (Phase 3 Complete — MVP Complete; Unified Timeline & Settings/Export Implemented with Persisted Theme; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
+> **Status:** Updated Architecture Baseline (Phase 3.1 Complete — MVP + Graphical Single-Day Timeline Complete; **Phase 4** Printable A4 Weekly PDF Export Next; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **Target Browser:** Desktop Google Chrome only (`localhost`, per NFR-4)  
 > **Timezone & Locale:** `Pacific/Auckland` (NZST/NZDT, DST-aware) · `en-NZ` (per NFR-12)  
 > **UX North Star:** Low cognitive load, calm light-mode ergonomics, rapid logging on high-fatigue days.
@@ -50,7 +50,7 @@ A clean, persistent left sidebar (desktop) with **6 MVP top-level views** (inclu
 |---|---|---|---|
 | `/` | **Log** *(Default)* | **MVP (Phase 1 / 1.5 / 1.6)** | Distraction-free logging-only landing screen: 2-click fatigue check-in (with 1-click Undo toast and collapsed retroactive date option), quick activity logging (segmented `Start Now` \| `Log Completed` modes, defaulting to `Start Now`, expected outcome `Draining` \| `Restorative` \| `Neutral`, optional starting fatigue check-in + mandatory ending fatigue check-in when logging completed — each supporting inline `1–10` creation or attaching an existing check-in; same-day start/end times automatically calculate duration with no manual duration input and include `"Times are an estimate"`), the calm **In-Progress Activity** card when one is running, and a compact **collapsed-by-default** `"Add daily note / factor ▾"` quick-add strip (with a `"Copy from yesterday"` shortcut when applicable). Contains **no** log feed, upcoming events, chronological data-check warnings, or conversion banners to minimize cognitive load. |
 | `/today` | **Today** | **MVP (Phase 1–2)** | Review-only daily workspace: today's day-level **Daily Context** pills/notes (with inline add/edit/delete), today's chronological log feed (showing both activity cards with start→end fatigue summaries + `est.` time badges AND check-ins with subtle linked-activity tags, with edit/delete), single-day upcoming events preview (next 7 days), and gentle post-event conversion cards for strictly past events (`event_date < today`). |
-| `/timeline` | **Timeline** | **MVP (Phase 3)** | Unified chronological view (Day / 7-Day Week switcher) combining day-level **Daily Context** pills/notes at the top of each day with fatigue check-ins (carrying subtle linked-activity tags), completed activities (showing expected outcome + start→end fatigue summary + `est.` time badges), and upcoming events. |
+| `/timeline` | **Timeline** | **MVP (Phase 3 & 3.1)** | Unified chronological view with a persistent `List \| Chart` toggle in the header (defaulting to `List`). **List mode (Phase 3):** Day / 7-Day Week switcher combining day-level **Daily Context** pills/notes at the top of each day with fatigue check-ins (carrying subtle linked-activity tags), completed activities (showing expected outcome + start→end fatigue summary + `est.` time badges), upcoming events, and inline edit/delete actions. **Chart mode (Phase 3.1):** Strictly single-day graphical view (`Day \| 7-Day Week` selector hidden) in a wide desktop container (`max-w-[1600px]`), plotting timed fatigue check-ins (`1–10` Y-axis with subtle `1–3` / `4–6` / `7–10` zone bands) against a `05:00–22:00` default daytime X-axis (auto-expanding for earlier/later entries, with a `Full 24h` toggle), paired with a label-aware multi-row completed-activity swimlane beneath (plus subtle vertical shading up into the fatigue plot), day-level Daily Context badges, vertical hover crosshair & tooltips, and a subtle **"Untimed entries"** strip below the chart. |
 | `/data-check` | **Data Check** | **MVP (Phase 1.6)** | Top-level chronological data checker highlighting records that are out of chronological order—especially retroactive activities linked to out-of-order fatigue check-ins, overlapping activities, and date/time mismatches—with `est.` time context and direct inline **Edit** modals to fix activities or check-ins in place. |
 | `/library` | **Activities & Events** | **MVP (Phase 1–2)** | Three tabs: (1) **Activity Library** (manage reusable templates with expected outcome `Draining` \| `Restorative` \| `Neutral`, optional category & default duration — no `1–5` impact), (2) **Daily Factors** (manage reusable non-activity factor labels such as Illness or High stress, with soft-archiving), and (3) **Upcoming Events** (add/edit strictly single-day future events and convert past events). |
 | `/settings` | **Settings & Data** | **MVP (Phase 3) + Phase 4** | Configure theme (`light` / `dark`); view fixed NZ timezone/locale info (`Pacific/Auckland`, `en-NZ`); one-click **one-way Export JSON / CSV** (Phase 3, including `daily_context_entries`, `timesAreEstimated`, and linked activity check-in fields, clearly noting JSON import is out of scope and `docs/database-backup.md` / `pg_dump` is the sole restore path); **Printable A4 Weekly PDF Export** (Phase 4: choose start date + number of weeks to download a print-ready multi-week A4 PDF); quick reference for Antigravity read-only SQL analysis. *(Phase 5 adds finalized analytical threshold controls here.)* |
@@ -129,8 +129,38 @@ A clean, persistent left sidebar (desktop) with **6 MVP top-level views** (inclu
 +--------------------------------------------------------------------------+
 ```
 
-### 3.3 Patterns View (`/patterns`) — *Provisional Concept (Deferred to Post-MVP Phase 5)*
-> **Deferred:** Exact chart layouts, day-level context annotations, crash thresholds, and lag matrix columns (including confounder filtering such as excluding illness days, crash %, and restorative recovery metrics) will be finalized before Phase 5 once real-world personal data and Phase 4 A4 paper printouts are reviewed.
+### 3.3 Timeline View (`/timeline`) — Graphical Single-Day Chart Mode *(Phase 3.1)*
+> **Mode Behavior:** The `[ List | Chart ]` toggle stays visible in the Timeline header at all times and defaults to **List**. The `[ Day | 7-Day Week ]` selector is shown **only in List mode** and does not affect **Chart** mode, which is strictly single-day (per FR-4 and because sleep shifts fatigue across calendar days). Editing/deleting and upcoming events remain in List mode so Chart mode stays calm and uncluttered.
+```text
++--------------------------------------------------------------------------+
+|  SIDEBAR      |  TIMELINE — Wed, 30 Dec      [ List | *Chart ]           |
+|               |                              [<] [Today] [>] [2026-12-30]|
+|    Log        |  DAILY CONTEXT:  [Illness: head cold]  [High stress]     |
+|    Today      |  +----------------------------------------------------+  |
+|  * Timeline   |  | [ *05:00–22:00 | Full 24h ]          Calm Legend   |  |
+|    Data Check |  | Fatigue (1–10)                 (subtle zone bands) |  |
+|    Data Check |  | 10 | · · · · · · · · · · · · · · · · · · · · (7-10)|  |
+|    Activities |  |  8 |                ░●░                            |  |
+|    Settings   |  |  6 | · · · · · · ░●░/·\· · · · · · · · · · · (4-6) |  |
+|               |  |  4 |      ●-----/░ ░   \░   ░●                     |  |
+|               |  |  2 | · · · · · · · · · ·\░●░/· · · · · · · · (1-3) |  |
+|               |  |  1 +-----------------------------------------------+  |
+|               |  | Activities (label-aware staggered swimlane)        |  |
+|               |  |    |   [] Walk     [ Errands ]      [ Rest ]       |  |
+|               |  |    |      [] Breakfast    [ Reading (est.) ]       |  |
+|               |  |    +----+----+----+----+----+----+----+----+----+  |  |
+|               |  |   05:00 07:00 09:00 11:00 13:00 15:00 ...  22:00   |  |
+|               |  |                                                    |  |
+|               |  |  (Vertical hover crosshair + tooltip: score, time  |  |
+|               |  |   range, duration, est. badge, Fatigue 4 -> 6)     |  |
+|               |  +----------------------------------------------------+  |
+|               |  Untimed entries (1): Fatigue 5 · Switch to List to edit |
+|  [Light/Dark] |                                                          |
++--------------------------------------------------------------------------+
+```
+
+### 3.4 Patterns View (`/patterns`) — *Provisional Concept (Deferred to Post-MVP Phase 5)*
+> **Deferred:** Exact multi-day chart layouts (7d/30d/90d aggregated avg/peak/min trends, rolling baselines, day-level context annotations), crash thresholds, and lag matrix columns (including confounder filtering such as excluding illness days, crash %, and restorative recovery metrics) will be finalized before Phase 5 once real-world personal data and Phase 4 A4 paper printouts are reviewed. This complements Phase 3.1's single-day intra-day chart on `/timeline`.
 ```text
 +--------------------------------------------------------------------------+
 |  PATTERNS & DISCOVERY              Range: [ 7d | 30d | 90d | Custom ]    |
@@ -223,7 +253,14 @@ flowchart TD
 2. The page fetches `GET /api/v1/data-checks/chronology` (optionally scoped by date range) and displays either a calm all-clear state or a concise list of chronological anomalies—highlighting out-of-order linked start/end fatigue check-ins, overlapping completed activities, and date/time mismatches (alongside an `Est.` badge whenever `times_are_estimated = true`).
 3. Clicking **Edit** on any flagged activity or check-in opens the standard edit modal directly in place; saving immediately refreshes the checker so resolved issues disappear cleanly.
 
-### 4.7 Printable A4 Weekly PDF Export Flow *(Phase 4 — Provisional / Iterative)*
+### 4.7 Timeline Graphical Single-Day Chart Flow (`/timeline`, Phase 3.1)
+1. Opening **Timeline** (`/timeline`) defaults to **List** mode (showing the `Day | 7-Day Week` selector and chronological day cards). The `[ List | Chart ]` toggle remains visible in the header at all times.
+2. Clicking **Chart** switches to the single-day graphical view for the active `anchorDate` (hiding the `Day | 7-Day Week` selector, which applies only to List mode, and expanding the desktop container up to `1600px` wide). Stepping `Prev` / `Today` / `Next` or using the date picker moves one calendar day at a time while keeping the consistent **`05:00–22:00`** daytime X-axis (auto-expanding to whole hours only if an entry falls before `05:00` or after `22:00`, with a one-click **`Full 24h`** toggle in the chart header).
+3. The chart renders day-level **Daily Context** badges, the `1–10` fatigue curve over subtle `1–3` / `4–6` / `7–10` horizontal zone bands, subtle vertical activity shading behind the curve, and the aligned **Activities** swimlane directly underneath (solid bars for exact times, dashed outline for `times_are_estimated = true`, point/pin markers for start-time-only activities, and label-aware multi-row staggering so wide bars show labels inside while narrow bars and pins show labels outside-right—flipping outside-left near the right edge—without hiding or overlapping any label).
+4. Hovering any fatigue point or activity bar/marker surfaces a subtle vertical crosshair spanning both tracks alongside a rich tooltip with full details (time/range, `est.` indicator, auto-calculated duration, expected outcome, start→end fatigue summary, linked-activity tags, category, and notes).
+5. If the day contains retroactive untimed fatigue check-ins (`occurred_at IS NULL`) or untimed completed activities (`started_at IS NULL`), they stay off the clock X-axis and appear cleanly in a subtle **"Untimed entries"** strip beneath the chart with a quick switch back to **List** mode for editing or viewing upcoming events.
+
+### 4.8 Printable A4 Weekly PDF Export Flow *(Phase 4 — Provisional / Iterative)*
 1. On **Settings & Data** (`/settings`, and optionally linked from **Timeline**), the user chooses a **start date** (anchored to its `en-NZ` Monday-start week) and a **number of weeks** to export.
 2. Clicking **Export Weekly PDF (A4)** triggers a direct download from `GET /api/v1/export/pdf?startDate=...&weeks=...`, generating a single ink-friendly **A4** (`210mm × 297mm`) `.pdf` with each Monday–Sunday week placed on dedicated page(s).
 3. *(Iterative note)* Initial print layout starts with daily fatigue check-ins, completed activities (expected outcome, times + `est.` marker, auto-calculated duration, start→end fatigue, notes), daily context factors, optional daily summary stats, and margin space for handwritten paper analysis—and is expected to evolve once the user prints and reviews real weeks on paper.
@@ -234,4 +271,4 @@ flowchart TD
 
 - **New Database / First Week:** Trend charts and Trigger Analysis show calm, informative guidance (e.g., *"Log at least 3 days of fatigue check-ins to establish your rolling baseline"* and *"Activities appear in lag analysis after 2+ occurrences"*).
 - **Low Sample Sizes (`n < 3`):** Trigger matrix rows with fewer than 3 occurrences display a subtle `"Low sample (n=2)"` badge so early coincidences are never mistaken for strong patterns.
-- **Unlogged Days:** Trend charts connect or gap cleanly without plotting zero-values for missing days (a missing day is *unknown*, never `0` fatigue).
+- **Unlogged Days & Untimed Entries:** Both the Phase 3.1 single-day Timeline chart and Phase 5 multi-day trend charts handle missing data neutrally without plotting false `0` fatigue values (a missing day or unlogged hour is *unknown*, never `0` fatigue). On the Phase 3.1 single-day chart, untimed entries are never placed at invented fallback clock times—they appear in the subtle **"Untimed entries"** strip below the chart.

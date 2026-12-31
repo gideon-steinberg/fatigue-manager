@@ -50,7 +50,7 @@ flowchart TB
 | **Workspace** | pnpm (or npm) Workspaces | Lightweight monorepo (`apps/web`, `apps/api`, `packages/shared`) with zero extra build-system ceremony. |
 | **Frontend** | React + Vite + React Router | Fast builds, predictable client-side architecture, no SSR/caching complexity. |
 | **Frontend State & Fetching** | TanStack Query | Declarative server-state caching, optimistic updates for snappy check-ins, clean invalidation across timeline/charts. |
-| **Styling & Charts** | Tailwind CSS + Recharts | Utility styling makes calm light/dark themes easy to maintain; Recharts handles multi-series fatigue & lag charts cleanly in React. |
+| **Styling & Charts** | Tailwind CSS + Recharts / Synchronized SVG Charts | Utility styling makes calm light/dark themes easy to maintain; Recharts and synchronized SVG layouts handle both Phase 3.1's single-day intra-day fatigue + activity swimlane chart and Phase 5's multi-day trend & lag visualizations cleanly in React. |
 | **Backend API** | Fastify + `fastify-type-provider-zod` + pure-JS PDF generator (e.g., `pdfkit` in Phase 4) | Native TypeScript ergonomics, automatic runtime validation, automatic OpenAPI 3.1 generation (`@fastify/swagger`), and server-side multi-week A4 PDF generation without adding headless Chromium to the `api` container. |
 | **Validation & Contracts** | Zod (in `packages/shared`) | Shared request/response schemas and domain enums used by both API validation and UI forms. |
 | **Database & ORM** | PostgreSQL + Drizzle ORM | Relational integrity, window functions for rolling baselines & lag analysis, SQL-first TypeScript schema, clean SQL migrations without native binary engine issues in Docker. |
@@ -114,7 +114,7 @@ flowchart LR
 3. The user prints the downloaded PDF on physical A4 paper to inspect patterns manually before finalizing Phase 5's automated analytics.
 
 #### F. Pattern Discovery & Lag Correlation *(Deferred to Post-MVP Phase 5)*
-1. Automated pattern discovery is intentionally deferred until Phase 5 so exact crash-detection formulas and lag-correlation definitions can be validated against real collected data and Phase 4 paper analysis.
+1. Automated multi-day pattern discovery is intentionally deferred until Phase 5 so exact crash-detection formulas and lag-correlation definitions can be validated against real collected data and Phase 4 paper analysis. *(Single-day intra-day fatigue + activity charting is delivered earlier in **Phase 3.1** on `/timeline` using the existing `/api/v1/timeline` endpoint with zero schema or API changes.)*
 2. When implemented in Phase 5, analytics endpoints will query documented PostgreSQL analytical views (filtering strictly to completed `activity_logs`) so the **Web UI** and **Google Antigravity** ad-hoc SQL queries always share the exact same definitions.
 3. During MVP (Phases 1–4), Google Antigravity can already query raw tables and `v_unified_timeline` directly via `fatigue_readonly` or `/api/v1/export/json`.
 
