@@ -7,6 +7,7 @@ import { ToastProvider } from './components/ToastProvider';
 import { LogPage } from './pages/LogPage';
 import { TodayPage } from './pages/TodayPage';
 import { TimelinePage } from './pages/TimelinePage';
+import { DataCheckPage } from './pages/DataCheckPage';
 import { LibraryEventsPage } from './pages/LibraryEventsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -37,6 +38,7 @@ export function AppRoutes() {
           <Route path="/" element={<LogPage />} />
           <Route path="/today" element={<TodayPage />} />
           <Route path="/timeline" element={<TimelinePage />} />
+          <Route path="/data-check" element={<DataCheckPage />} />
           <Route path="/library" element={<LibraryEventsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

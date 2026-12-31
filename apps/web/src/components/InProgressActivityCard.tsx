@@ -61,6 +61,7 @@ export function InProgressActivityCard({
             style={{ color: 'var(--text-secondary)' }}
           >
             · {startedLabel}
+            {activity.timesAreEstimated ? ' (est.)' : ''}
           </span>
           {startFatigue && startColors && (
             <span

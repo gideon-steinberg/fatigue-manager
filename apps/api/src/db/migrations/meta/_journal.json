@@ -29,6 +29,13 @@
       "when": 1767210000000,
       "tag": "0003_phase15_activity_checkins_stage2",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1767225000000,
+      "tag": "0004_phase16_activity_estimated_times",
+      "breakpoints": true
     }
   ]
 }

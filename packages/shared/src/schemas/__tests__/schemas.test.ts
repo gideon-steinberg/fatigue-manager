@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ActivityCheckInInputSchema,
   ApiErrorEnvelopeSchema,
+  ChronologyCheckQuerySchema,
   CreateActivityLogSchema,
   CreateActivityTemplateSchema,
   CreateDailyContextEntrySchema,
@@ -198,6 +199,73 @@ describe('Shared Zod schemas', () => {
 
     // Stage 2 retired temporary needsMigration query parameter
     expect('needsMigration' in ListActivityLogsQuerySchema.shape).toBe(false);
+  });
+
+  it('validates Phase 1.6 estimated times, single-day Pacific/Auckland bounds, no manual duration, and chronology check query', () => {
+    // Manual durationMinutes is no longer accepted on activity log write schemas
+    expect('durationMinutes' in CreateActivityLogSchema.shape).toBe(false);
+    expect('durationMinutes' in FinishActivityLogSchema.shape).toBe(false);
+    expect('durationMinutes' in UpdateActivityLogSchema.shape).toBe(false);
+
+    // timesAreEstimated requires startedAt on create
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Walk',
+        kind: 'draining',
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
+        timesAreEstimated: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Walk',
+        kind: 'draining',
+        activityDate: '2026-12-30',
+        startedAt: '2026-12-30T01:00:00.000Z', // 14:00 NZDT on 2026-12-30
+        endedAt: '2026-12-30T01:45:00.000Z', // 14:45 NZDT on 2026-12-30
+        timesAreEstimated: true,
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
+      }).success,
+    ).toBe(true);
+
+    // Midnight-crossing timestamps in Pacific/Auckland (23:30 NZDT on 2026-12-30 -> 00:30 NZDT on 2026-12-31) must fail
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Late night task',
+        kind: 'draining',
+        activityDate: '2026-12-30',
+        startedAt: '2026-12-30T10:30:00.000Z', // 23:30 NZDT Dec 30
+        endedAt: '2026-12-30T11:30:00.000Z', // 00:30 NZDT Dec 31
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7 },
+      }).success,
+    ).toBe(false);
+
+    // Timestamp outside activityDate must fail
+    expect(
+      FinishActivityLogSchema.safeParse({
+        activityDate: '2026-12-30',
+        startedAt: '2026-12-30T10:30:00.000Z', // 23:30 NZDT Dec 30
+        endedAt: '2026-12-30T11:30:00.000Z', // 00:30 NZDT Dec 31
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7 },
+      }).success,
+    ).toBe(false);
+
+    // PATCH rejects timesAreEstimated: true when clearing startedAt to null
+    expect(
+      UpdateActivityLogSchema.safeParse({
+        startedAt: null,
+        timesAreEstimated: true,
+      }).success,
+    ).toBe(false);
+
+    // ChronologyCheckQuerySchema validates from <= to
+    expect(ChronologyCheckQuerySchema.safeParse({}).success).toBe(true);
+    expect(
+      ChronologyCheckQuerySchema.safeParse({ from: '2026-12-01', to: '2026-12-31' }).success,
+    ).toBe(true);
+    expect(
+      ChronologyCheckQuerySchema.safeParse({ from: '2026-12-31', to: '2026-12-01' }).success,
+    ).toBe(false);
   });
 
   it('validates daily factor template and daily context schemas', () => {

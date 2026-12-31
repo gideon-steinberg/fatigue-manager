@@ -95,6 +95,7 @@ export const activityLogs = pgTable(
     activityDate: date('activity_date', { mode: 'string' }).notNull(),
     startedAt: timestamp('started_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    timesAreEstimated: boolean('times_are_estimated').notNull().default(false),
     timeOfDay: text('time_of_day'),
     activityTemplateId: uuid('activity_template_id').references(() => activityTemplates.id, {
       onDelete: 'set null',
@@ -137,6 +138,10 @@ export const activityLogs = pgTable(
     check(
       'chk_activity_logs_time_order',
       sql`${table.endedAt} IS NULL OR (${table.startedAt} IS NOT NULL AND ${table.endedAt} >= ${table.startedAt})`,
+    ),
+    check(
+      'chk_activity_logs_estimated_times',
+      sql`NOT ${table.timesAreEstimated} OR ${table.startedAt} IS NOT NULL`,
     ),
     uniqueIndex('uq_activity_logs_single_in_progress')
       .on(sql`(1)`)

@@ -1,7 +1,7 @@
 # Fatigue Manager — Project Scaffolding Blueprint & Roadmap
 
-> **Status:** Phase 1.5 Complete (Stages 1 & 2 Verified) — **Phase 1.6** (Retroactive Activity Ergonomics & Chronological Data Checker) Next  
-> **Purpose:** Living blueprint for the implemented Phases 0–1.5 foundation ([ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md)) and Phases 1.6–7 incremental roadmap in Google Antigravity. See [Phase 1.5 Stage 2 Completion Report](completion-reports/phase-1.5-stage-2-completion-report.md) for verified Phase 1.5 deliverables.
+> **Status:** Phase 1.6 Complete — **Phase 2** (Strictly Single-Day Upcoming Events & Post-Event Conversion) Next  
+> **Purpose:** Living blueprint for the implemented Phases 0–1.6 foundation ([ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md)) and Phases 2–7 incremental roadmap in Google Antigravity. See [Phase 1.6 Completion Report](completion-reports/phase-1.6-completion-report.md) for verified Phase 1.6 deliverables.
 
 ---
 
@@ -214,7 +214,8 @@ Each phase is scoped to be cleanly implementable and testable in focused Antigra
 - **Stage 2 Deliverables (✅ Completed):**
   - After all live Phase 1 logs were backfilled (`0` unmigrated rows remaining), applied Drizzle migration `0003_phase15_activity_checkins_stage2.sql` hardening `chk_activity_logs_status_fields` to enforce `end_fatigue_entry_id IS NOT NULL` on all completed rows at the PostgreSQL level, retired `/migration` and `needsMigration`, and verified DB-level constraint rejection (`23514`) and full E2E (`01`–`04`).
 
-### Phase 1.6 (MVP Enhancement — Next): Retroactive Activity Ergonomics & Chronological Data Checker
+### Phase 1.6 (MVP Enhancement): Retroactive Activity Ergonomics & Chronological Data Checker — ✅ Completed (2026-12-31)
+> See [Phase 1.6 Completion Report](completion-reports/phase-1.6-completion-report.md) for full verification evidence and engineering notes.
 - **Deliverables:**
   - **Database Migration & Shared Contracts:** Add `times_are_estimated BOOLEAN NOT NULL DEFAULT false` to `activity_logs` (with DB check constraint ensuring `times_are_estimated` is only `true` when `started_at IS NOT NULL`); expose `timesAreEstimated` in `packages/shared`, API responses/mutations, and future views/exports; enforce single-day `activity_date` bounds on `started_at` / `ended_at` in `Pacific/Auckland` (no midnight-crossing activities per FR-3 & FR-4).
   - **Auto-Calculated Duration Everywhere (No Manual Duration Input):** Remove the manual `Duration (min)` input from `QuickActivityCard`, `FinishActivityModal`, and activity edit modals. Whenever `started_at` and `ended_at` are entered on `activity_date`, compute and preview `duration_minutes` automatically (and send/persist `NULL` when start/end times are not both present). Consistently surface the `"Times are an estimate"` toggle wherever start and end times are entered or edited, and display calm estimated-time badges (e.g., `~14:00–15:30 (est.)`) on `/today` (and subsequently `/timeline`, `/data-check`, and PDF exports).

@@ -118,14 +118,20 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
       act2Data.activity.endFatigueEntryId,
     );
 
-    // Log an ad-hoc draining activity with category & "Also save to Activity Library"
+    // Log an ad-hoc draining activity with category, same-day estimated times (NO manual duration input), & "Also save to Activity Library"
     await page.getByTestId('activity-kind-draining').click();
     await page.getByLabel('Activity name').fill('Yard work');
     await page.getByLabel('Also save to Activity Library').check();
     await page.getByTestId('activity-end-checkin-level-8').click();
     await page.getByTestId('activity-optional-toggle').click();
+    await expect(page.getByLabel('Activity duration (minutes)')).toHaveCount(0);
     await page.getByLabel('Activity category').fill('Physical');
-    await page.getByLabel('Activity duration (minutes)').fill('60');
+    await page.getByLabel('Activity start time').fill('14:00');
+    await page.getByLabel('Activity end time').fill('15:00');
+    await expect(page.getByTestId('quick-activity-auto-duration')).toContainText(
+      'Auto-calculated duration: 60 min',
+    );
+    await page.getByTestId('activity-times-estimated').check();
     await page.getByTestId('submit-activity-log').click();
     await expect(page.getByTestId('toast-banner')).toContainText('Yard work logged');
 
@@ -150,15 +156,32 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
       'already exists',
     );
 
-    // Historical snapshot on /today MUST still show original "Quiet rest" (Fatigue 6 → 4) and "Rest" category after reload
+    // Historical snapshot on /today MUST still show original "Quiet rest" (Fatigue 6 → 4) and "Rest" category after reload,
+    // and "Yard work" MUST show estimated time range (~14:00–15:00), est. badge, and auto-calculated 60m duration
     await page.getByRole('link', { name: 'Today' }).click();
     await page.reload();
     await expect(page.getByTestId('today-log-feed')).toContainText('Quiet rest');
     await expect(page.getByTestId('today-log-feed')).toContainText('Fatigue 6 → 4 (−2)');
     await expect(page.getByTestId('today-log-feed')).toContainText('Rest');
     await expect(page.getByTestId('today-log-feed')).toContainText('Yard work');
-    await expect(page.getByTestId('today-log-feed')).toContainText('End fatigue: 8');
+    await expect(page.getByTestId('today-log-feed')).toContainText('~14:00–15:00');
+    await expect(page.getByTestId('today-log-feed')).toContainText('est.');
+    await expect(page.getByTestId('today-log-feed')).toContainText('End fatigue: 8 · 60m');
     await expect(page.getByTestId('today-log-feed')).toContainText('Physical');
+
+    // Editing Yard work via EditActivityModal has no manual duration input and updates times & estimated toggle cleanly
+    await page.getByRole('button', { name: 'Edit Yard work' }).click();
+    await expect(page.getByTestId('edit-activity-modal')).toBeVisible();
+    await expect(page.getByLabel(/duration/i)).toHaveCount(0);
+    await page.getByLabel('Edit activity end time').fill('15:30');
+    await expect(page.getByTestId('edit-activity-auto-duration')).toContainText(
+      'Auto-calculated duration: 90 min',
+    );
+    await page.getByTestId('edit-activity-times-estimated').uncheck();
+    await page.getByTestId('save-edit-activity').click();
+    await page.reload();
+    await expect(page.getByTestId('today-log-feed')).toContainText('14:00–15:30');
+    await expect(page.getByTestId('today-log-feed')).toContainText('End fatigue: 8 · 90m');
   });
 
   test('supports Start Now with optional start check-in -> calm in-progress card across reload -> 409 conflict -> Finish & Discard preserving check-ins', async ({
@@ -205,13 +228,15 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
       'Finish or discard "Deep focus coding"',
     );
 
-    // Finish the active activity with mandatory ending check-in (7) and notes
+    // Finish the active activity with mandatory ending check-in (7), estimated times toggle, and no manual duration input
     await page.getByTestId('finish-in-progress-button').click();
     const modal = page.getByTestId('finish-activity-modal');
     await expect(modal).toBeVisible();
+    await expect(modal.getByLabel(/duration/i)).toHaveCount(0);
     await expect(page.getByTestId('finish-auto-duration')).toContainText(
       'Auto-calculated duration:',
     );
+    await page.getByTestId('finish-times-estimated').check();
     await page.getByTestId('finish-end-checkin-level-7').click();
     await page.getByLabel('Finish notes').fill('Long session');
     await page.getByTestId('confirm-finish-activity').click();
@@ -219,10 +244,11 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
     await expect(page.getByTestId('in-progress-activity-card')).toHaveCount(0);
     await expect(page.getByTestId('sidebar-in-progress-dot')).toHaveCount(0);
 
-    // Verify completed entry appears on /today with start->end fatigue summary AND linked check-ins across reload
+    // Verify completed entry appears on /today with start->end fatigue summary, est. badge, AND linked check-ins across reload
     await page.getByRole('link', { name: 'Today' }).click();
     await page.reload();
     await expect(page.getByTestId('today-log-feed')).toContainText('Deep focus coding');
+    await expect(page.getByTestId('today-log-feed')).toContainText('est.');
     await expect(page.getByTestId('today-log-feed')).toContainText('Fatigue 4 → 7 (+3)');
     await expect(page.getByTestId('today-log-feed')).toContainText('Start · Deep focus coding');
     await expect(page.getByTestId('today-log-feed')).toContainText('End · Deep focus coding');

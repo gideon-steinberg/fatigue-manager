@@ -30,6 +30,14 @@ interface FinishActivityModalProps {
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
+function computeSameDayEndTime(dateStr: string, startTime: string, minutesToAdd: number): string {
+  const startIso = nzDateAndTimeToIso(dateStr, startTime);
+  const candidate = new Date(new Date(startIso).getTime() + minutesToAdd * 60_000);
+  const parts = isoToNzDateAndTime(candidate);
+  // Clamp strictly to 23:59 on the same New Zealand calendar day (no midnight crossing)
+  return parts.date === dateStr ? parts.time : '23:59';
+}
+
 export function FinishActivityModal({
   activity,
   linkedTemplate,
@@ -37,13 +45,26 @@ export function FinishActivityModal({
 }: FinishActivityModalProps) {
   const todayNz = getNzDateString();
   const initialStart = isoToNzDateAndTime(activity.startedAt ?? new Date().toISOString());
-  const initialEnd = isoToNzDateAndTime(new Date());
+  const nowParts = isoToNzDateAndTime(new Date());
 
-  const [startDate, setStartDate] = useState(initialStart.date);
+  const defaultEndTime = (() => {
+    if (initialStart.date === nowParts.date) {
+      return nowParts.time >= initialStart.time ? nowParts.time : initialStart.time;
+    }
+    if (linkedTemplate?.defaultDurationMinutes) {
+      return computeSameDayEndTime(
+        initialStart.date,
+        initialStart.time,
+        linkedTemplate.defaultDurationMinutes,
+      );
+    }
+    return initialStart.time;
+  })();
+
+  const [activityDate, setActivityDate] = useState(initialStart.date);
   const [startTime, setStartTime] = useState(initialStart.time);
-  const [endDate, setEndDate] = useState(initialEnd.date);
-  const [endTime, setEndTime] = useState(initialEnd.time);
-  const [durationOverride, setDurationOverride] = useState('');
+  const [endTime, setEndTime] = useState(defaultEndTime);
+  const [timesAreEstimated, setTimesAreEstimated] = useState(activity.timesAreEstimated);
   const [startCheckIn, setStartCheckIn] = useState<CheckInDraft>(() =>
     activity.startFatigueEntryId
       ? createExistingCheckInDraft(activity.startFatigueEntryId)
@@ -71,8 +92,8 @@ export function FinishActivityModal({
 
   const computedPreview = useMemo(() => {
     try {
-      const startIso = nzDateAndTimeToIso(startDate, startTime);
-      const endIso = nzDateAndTimeToIso(endDate, endTime);
+      const startIso = nzDateAndTimeToIso(activityDate, startTime);
+      const endIso = nzDateAndTimeToIso(activityDate, endTime);
       const minutes = computeDurationMinutes(startIso, endIso);
       return { startIso, endIso, minutes, error: null as string | null };
     } catch {
@@ -80,24 +101,22 @@ export function FinishActivityModal({
         startIso: null,
         endIso: null,
         minutes: null,
-        error: 'End time must be at or after start time.',
+        error: 'End time must be at or after start time on the same day.',
       };
     }
-  }, [startDate, startTime, endDate, endTime]);
+  }, [activityDate, startTime, endTime]);
 
   const handleUseTypicalDuration = () => {
     if (!linkedTemplate?.defaultDurationMinutes) {
       return;
     }
     try {
-      const startIso = nzDateAndTimeToIso(startDate, startTime);
-      const adjustedEnd = new Date(
-        new Date(startIso).getTime() + linkedTemplate.defaultDurationMinutes * 60_000,
+      const clampedEnd = computeSameDayEndTime(
+        activityDate,
+        startTime,
+        linkedTemplate.defaultDurationMinutes,
       );
-      const parts = isoToNzDateAndTime(adjustedEnd);
-      setEndDate(parts.date);
-      setEndTime(parts.time);
-      setDurationOverride('');
+      setEndTime(clampedEnd);
       setErrorMessage(null);
     } catch {
       // Ignore if start input is temporarily incomplete
@@ -132,16 +151,6 @@ export function FinishActivityModal({
       return;
     }
 
-    let parsedOverride: number | undefined;
-    if (durationOverride.trim().length > 0) {
-      const num = Number(durationOverride.trim());
-      if (!Number.isInteger(num) || num < 1) {
-        setErrorMessage('Duration override must be a positive whole number of minutes.');
-        return;
-      }
-      parsedOverride = num;
-    }
-
     // Determine whether startFatigueCheckIn should be sent (unchanged / cleared / updated)
     let startPatch:
       | { startFatigueCheckIn: null }
@@ -168,9 +177,10 @@ export function FinishActivityModal({
         input: {
           ...startPatch,
           endFatigueCheckIn: endCheckInInput,
+          activityDate,
           startedAt: computedPreview.startIso,
           endedAt: computedPreview.endIso,
-          ...(parsedOverride !== undefined ? { durationMinutes: parsedOverride } : {}),
+          timesAreEstimated,
           category: category.trim().length > 0 ? category.trim() : null,
           notes: notes.trim().length > 0 ? notes.trim() : null,
         },
@@ -265,7 +275,7 @@ export function FinishActivityModal({
           <ActivityCheckInPicker
             label="Ending fatigue check-in"
             required
-            date={startDate}
+            date={activityDate}
             value={endCheckIn}
             onChange={(next) => {
               setEndCheckIn(next);
@@ -281,7 +291,7 @@ export function FinishActivityModal({
             required={false}
             collapsible
             defaultOpen={Boolean(activity.startFatigueEntryId)}
-            date={startDate}
+            date={activityDate}
             value={startCheckIn}
             onChange={(next) => {
               setStartCheckIn(next);
@@ -292,14 +302,15 @@ export function FinishActivityModal({
             compact
           />
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Start date</span>
+              <span style={{ color: 'var(--text-secondary)' }}>Activity date</span>
               <input
                 type="date"
-                aria-label="Start date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                aria-label="Activity date"
+                value={activityDate}
+                max={todayNz}
+                onChange={(e) => e.target.value && setActivityDate(e.target.value)}
                 className="rounded-md border px-2.5 py-1.5 text-sm"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
@@ -309,7 +320,7 @@ export function FinishActivityModal({
               />
             </label>
             <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Start time (24h NZ)</span>
+              <span style={{ color: 'var(--text-secondary)' }}>Start time (24h)</span>
               <input
                 type="time"
                 aria-label="Start time"
@@ -323,24 +334,8 @@ export function FinishActivityModal({
                 }}
               />
             </label>
-
             <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>End date</span>
-              <input
-                type="date"
-                aria-label="End date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>End time (24h NZ)</span>
+              <span style={{ color: 'var(--text-secondary)' }}>End time (24h)</span>
               <input
                 type="time"
                 aria-label="End time"
@@ -357,49 +352,46 @@ export function FinishActivityModal({
           </div>
 
           <div
-            className="flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs"
             style={{ backgroundColor: 'var(--bg-canvas)' }}
           >
-            <span data-testid="finish-auto-duration" style={{ color: 'var(--text-secondary)' }}>
+            <span
+              data-testid="finish-auto-duration"
+              style={{
+                color: computedPreview.error ? 'var(--accent-crash)' : 'var(--text-secondary)',
+              }}
+            >
               {computedPreview.minutes !== null
                 ? `Auto-calculated duration: ${computedPreview.minutes} min`
                 : (computedPreview.error ?? 'Check timestamps')}
             </span>
-            {linkedTemplate?.defaultDurationMinutes && !isPotentiallyForgotten && (
-              <button
-                type="button"
-                onClick={handleUseTypicalDuration}
-                className="font-medium underline"
-                style={{ color: 'var(--accent-primary)' }}
-              >
-                Use {linkedTemplate.defaultDurationMinutes}m
-              </button>
-            )}
+
+            <div className="flex items-center gap-3">
+              {linkedTemplate?.defaultDurationMinutes && !isPotentiallyForgotten && (
+                <button
+                  type="button"
+                  onClick={handleUseTypicalDuration}
+                  className="font-medium underline"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  Use {linkedTemplate.defaultDurationMinutes}m
+                </button>
+              )}
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  data-testid="finish-times-estimated"
+                  aria-label="Times are an estimate"
+                  checked={timesAreEstimated}
+                  onChange={(e) => setTimesAreEstimated(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded"
+                />
+                <span style={{ color: 'var(--text-secondary)' }}>Times are an estimate</span>
+              </label>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>
-                Duration override (min, optional)
-              </span>
-              <input
-                type="number"
-                min={1}
-                aria-label="Duration override (minutes)"
-                value={durationOverride}
-                onChange={(e) => setDurationOverride(e.target.value)}
-                placeholder={
-                  computedPreview.minutes !== null ? String(computedPreview.minutes) : ''
-                }
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
-
             <label className="flex flex-col gap-1 text-xs">
               <span style={{ color: 'var(--text-secondary)' }}>Category (optional)</span>
               <input
@@ -416,24 +408,24 @@ export function FinishActivityModal({
                 }}
               />
             </label>
-          </div>
 
-          <label className="flex flex-col gap-1 text-xs">
-            <span style={{ color: 'var(--text-secondary)' }}>Notes (optional)</span>
-            <input
-              type="text"
-              aria-label="Finish notes"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Optional context..."
-              className="rounded-md border px-2.5 py-1.5 text-sm"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            />
-          </label>
+            <label className="flex flex-col gap-1 text-xs">
+              <span style={{ color: 'var(--text-secondary)' }}>Notes (optional)</span>
+              <input
+                type="text"
+                aria-label="Finish notes"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Optional context..."
+                className="rounded-md border px-2.5 py-1.5 text-sm"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </label>
+          </div>
 
           {errorMessage && (
             <p

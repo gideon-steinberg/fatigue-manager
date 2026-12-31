@@ -30,7 +30,7 @@ test.describe('Phase 0 smoke and application shell', () => {
     expect(dateText).toMatch(/^[A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3,4}$/);
   });
 
-  test('navigates across all 5 MVP routes and handles Nginx SPA deep-link reloads', async ({
+  test('navigates across all 6 MVP routes and handles Nginx SPA deep-link reloads', async ({
     page,
   }) => {
     await page.goto('/');
@@ -38,6 +38,7 @@ test.describe('Phase 0 smoke and application shell', () => {
     const routes: Array<{ link: string; path: string; heading: string }> = [
       { link: 'Today', path: '/today', heading: 'Today' },
       { link: 'Timeline', path: '/timeline', heading: 'Timeline' },
+      { link: 'Data Check', path: '/data-check', heading: 'Data Check' },
       { link: 'Activities & Events', path: '/library', heading: 'Activities & Events' },
       { link: 'Settings & Data', path: '/settings', heading: 'Settings & Data' },
       { link: 'Log', path: '/', heading: 'Log' },
@@ -53,7 +54,7 @@ test.describe('Phase 0 smoke and application shell', () => {
     await page.getByRole('link', { name: 'Settings & Data', exact: true }).click();
     await expect(page.getByTestId('api-health-status')).toHaveText('ok (connected)');
 
-    // Deep-link reload on /today and /timeline succeeds via Nginx SPA fallback
+    // Deep-link reload on /today, /timeline, and /data-check succeeds via Nginx SPA fallback
     await page.goto('/today');
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
@@ -61,6 +62,10 @@ test.describe('Phase 0 smoke and application shell', () => {
     await page.goto('/timeline');
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Timeline', exact: true })).toBeVisible();
+
+    await page.goto('/data-check');
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Data Check', exact: true })).toBeVisible();
   });
 
   test('exposes /api/v1/health and /api/v1/openapi.json through Nginx proxy', async ({

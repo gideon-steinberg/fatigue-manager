@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ActivityKindSchema, ActivityLogStatusSchema, TimeOfDaySchema } from '../enums.js';
+import { getNzDateString } from '../utils/dates.js';
 import { BooleanQueryParamSchema, IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
 import { FatigueLevelSchema, LinkedFatigueSummarySchema } from './fatigue.js';
 
@@ -53,6 +54,41 @@ function hasSameExistingCheckInId(
     end?.mode === 'existing' &&
     start.fatigueEntryId === end.fatigueEntryId
   );
+}
+
+function validateSingleDayTimes(
+  ctx: z.RefinementCtx,
+  activityDate: string | undefined,
+  startedAt: string | null | undefined,
+  endedAt: string | null | undefined,
+): void {
+  const startNzDate = startedAt ? getNzDateString(new Date(startedAt)) : null;
+  const endNzDate = endedAt ? getNzDateString(new Date(endedAt)) : null;
+
+  if (startNzDate && endNzDate && startNzDate !== endNzDate) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['endedAt'],
+      message:
+        'Start and end times must be on the same New Zealand calendar day (activities crossing midnight are not supported)',
+    });
+  }
+
+  if (activityDate && startNzDate && startNzDate !== activityDate) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['startedAt'],
+      message: `startedAt must fall on activityDate (${activityDate}) in Pacific/Auckland time`,
+    });
+  }
+
+  if (activityDate && endNzDate && endNzDate !== activityDate) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['endedAt'],
+      message: `endedAt must fall on activityDate (${activityDate}) in Pacific/Auckland time`,
+    });
+  }
 }
 
 // --- Activity Templates ---
@@ -112,6 +148,7 @@ export const ActivityLogSchema = z.object({
   activityDate: IsoDateSchema,
   startedAt: IsoDateTimeSchema.nullable(),
   endedAt: IsoDateTimeSchema.nullable(),
+  timesAreEstimated: z.boolean(),
   timeOfDay: TimeOfDaySchema.nullable(),
   activityTemplateId: UuidSchema.nullable(),
   activityName: z.string(),
@@ -171,7 +208,7 @@ export const CreateActivityLogSchema = z
     activityDate: IsoDateSchema.optional(),
     startedAt: IsoDateTimeSchema.nullable().optional(),
     endedAt: IsoDateTimeSchema.nullable().optional(),
-    durationMinutes: DurationMinutesSchema.nullable().optional(),
+    timesAreEstimated: z.boolean().optional(),
     timeOfDay: TimeOfDaySchema.nullable().optional(),
     notes: OptionalNotesSchema,
   })
@@ -211,6 +248,16 @@ export const CreateActivityLogSchema = z
       }
     }
 
+    if (data.timesAreEstimated === true && !data.startedAt) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['timesAreEstimated'],
+        message: 'timesAreEstimated can only be true when startedAt is provided',
+      });
+    }
+
+    validateSingleDayTimes(ctx, data.activityDate, data.startedAt, data.endedAt);
+
     if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
       ctx.addIssue({
         code: 'custom',
@@ -230,6 +277,7 @@ export const StartActivityLogSchema = z
     category: OptionalCategorySchema,
     startFatigueCheckIn: ActivityCheckInInputSchema.nullable().optional(),
     startedAt: IsoDateTimeSchema.optional(),
+    timesAreEstimated: z.boolean().optional(),
     notes: OptionalNotesSchema,
   })
   .superRefine((data, ctx) => {
@@ -259,7 +307,7 @@ export const FinishActivityLogSchema = z
     endFatigueCheckIn: ActivityCheckInInputSchema,
     startedAt: IsoDateTimeSchema.optional(),
     endedAt: IsoDateTimeSchema.optional(),
-    durationMinutes: DurationMinutesSchema.nullable().optional(),
+    timesAreEstimated: z.boolean().optional(),
     activityDate: IsoDateSchema.optional(),
     timeOfDay: TimeOfDaySchema.nullable().optional(),
     category: OptionalCategorySchema,
@@ -275,6 +323,8 @@ export const FinishActivityLogSchema = z
         });
       }
     }
+
+    validateSingleDayTimes(ctx, data.activityDate, data.startedAt, data.endedAt);
 
     if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
       ctx.addIssue({
@@ -297,7 +347,7 @@ export const UpdateActivityLogSchema = z
     endFatigueCheckIn: ActivityCheckInInputSchema.optional(),
     startedAt: IsoDateTimeSchema.nullable().optional(),
     endedAt: IsoDateTimeSchema.nullable().optional(),
-    durationMinutes: DurationMinutesSchema.nullable().optional(),
+    timesAreEstimated: z.boolean().optional(),
     timeOfDay: TimeOfDaySchema.nullable().optional(),
     notes: OptionalNotesSchema,
   })
@@ -311,6 +361,16 @@ export const UpdateActivityLogSchema = z
         });
       }
     }
+
+    if (data.timesAreEstimated === true && data.startedAt === null) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['timesAreEstimated'],
+        message: 'timesAreEstimated can only be true when startedAt is provided',
+      });
+    }
+
+    validateSingleDayTimes(ctx, data.activityDate, data.startedAt, data.endedAt);
 
     if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
       ctx.addIssue({

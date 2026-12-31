@@ -1,6 +1,6 @@
 # Fatigue Manager — API Contract & AI Accessibility
 
-> **Status:** Updated Architecture Baseline (Phase 1.5 Activity Check-In Redesign — see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
+> **Status:** Updated Architecture Baseline (Phase 1.6 Complete — Auto-Calculated Duration, Estimated Times & Chronological Data Checker Implemented; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **API Style:** RESTful JSON over HTTP (`/api/v1`) with OpenAPI 3.1 auto-generation  
 > **AI Access:** 3-layer design tailored for ad-hoc analysis in Google Antigravity
 

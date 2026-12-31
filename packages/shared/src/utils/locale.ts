@@ -109,3 +109,23 @@ export function formatStartedAtLabel(startedAt: Date | string, todayNz: string):
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   return new Intl.NumberFormat(APP_LOCALE, options).format(value);
 }
+
+/**
+ * Formats an activity's start/end time range in 24-hour Pacific/Auckland time.
+ * Prefixes with "~" when timesAreEstimated is true (e.g. "~14:00–15:30" or "~14:00").
+ */
+export function formatActivityTimeRange(
+  startedAt: Date | string | null | undefined,
+  endedAt: Date | string | null | undefined,
+  timesAreEstimated = false,
+): string | null {
+  if (!startedAt) {
+    return null;
+  }
+  const prefix = timesAreEstimated ? '~' : '';
+  const startLabel = formatTime24h(startedAt);
+  if (endedAt) {
+    return `${prefix}${startLabel}–${formatTime24h(endedAt)}`;
+  }
+  return `${prefix}${startLabel}`;
+}

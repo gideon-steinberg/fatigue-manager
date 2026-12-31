@@ -1,0 +1,200 @@
+import { test, expect } from '../fixtures/test.js';
+
+function getTodayNz(): string {
+  const parts = new Intl.DateTimeFormat('en-NZ', {
+    timeZone: 'Pacific/Auckland',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === 'year')!.value;
+  const m = parts.find((p) => p.type === 'month')!.value;
+  const d = parts.find((p) => p.type === 'day')!.value;
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + days));
+  const yy = String(dt.getUTCFullYear()).padStart(4, '0');
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+/** Converts YYYY-MM-DD + HH:mm in Pacific/Auckland into a UTC ISO string. */
+function nzToIso(dateStr: string, timeStr: string): string {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const [hour, minute] = timeStr.split(':').map(Number);
+  const targetWallMs = Date.UTC(year!, month! - 1, day!, hour!, minute!, 0, 0);
+
+  const fmt = new Intl.DateTimeFormat('en-NZ', {
+    timeZone: 'Pacific/Auckland',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  const offsetAt = (ms: number): number => {
+    const parts = fmt.formatToParts(new Date(ms));
+    const lookup = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(parts.find((p) => p.type === type)!.value);
+    const nzWallMs = Date.UTC(
+      lookup('year'),
+      lookup('month') - 1,
+      lookup('day'),
+      lookup('hour'),
+      lookup('minute'),
+      lookup('second'),
+      0,
+    );
+    return nzWallMs - ms;
+  };
+
+  const firstPass = targetWallMs - offsetAt(targetWallMs);
+  return new Date(targetWallMs - offsetAt(firstPass)).toISOString();
+}
+
+test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7, FR-9)', () => {
+  test('keeps / free of warnings, surfaces chronological anomalies with estimated-time context, and resolves them inline', async ({
+    page,
+    request,
+  }) => {
+    const todayNz = getTodayNz();
+    const twoDaysAgo = addDaysIso(todayNz, -2);
+    const threeDaysAgo = addDaysIso(todayNz, -3);
+
+    // 1. Seed retroactive check-ins & activities with chronological anomalies:
+    // - Activity 1 ("Retro walk", estimated times 10:00–11:00 on twoDaysAgo):
+    //   links evening check-in as START and morning check-in as END (start after end + time conflict!)
+    // - Activity 2 ("Overlapping errands", 10:30–11:30 on twoDaysAgo):
+    //   overlaps Activity 1 AND links a check-in dated threeDaysAgo (date mismatch!)
+    const eveningCheckIn = (await (
+      await request.post('/api/v1/fatigue-entries', {
+        data: {
+          fatigueLevel: 7,
+          entryDate: twoDaysAgo,
+          timeOfDay: 'evening',
+          notes: 'Evening fatigue',
+        },
+      })
+    ).json()) as { id: string };
+
+    const morningCheckIn = (await (
+      await request.post('/api/v1/fatigue-entries', {
+        data: {
+          fatigueLevel: 4,
+          entryDate: twoDaysAgo,
+          timeOfDay: 'morning',
+          notes: 'Morning fatigue',
+        },
+      })
+    ).json()) as { id: string };
+
+    const wrongDayCheckIn = (await (
+      await request.post('/api/v1/fatigue-entries', {
+        data: {
+          fatigueLevel: 6,
+          entryDate: threeDaysAgo,
+          timeOfDay: 'morning',
+          notes: 'Wrong day check-in',
+        },
+      })
+    ).json()) as { id: string };
+
+    const act1 = (await (
+      await request.post('/api/v1/activity-logs', {
+        data: {
+          activityName: 'Retro walk',
+          kind: 'draining',
+          activityDate: twoDaysAgo,
+          startedAt: nzToIso(twoDaysAgo, '10:00'),
+          endedAt: nzToIso(twoDaysAgo, '11:00'),
+          timesAreEstimated: true,
+          startFatigueCheckIn: { mode: 'existing', fatigueEntryId: eveningCheckIn.id },
+          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: morningCheckIn.id },
+        },
+      })
+    ).json()) as { activity: { id: string } };
+
+    const act2 = (await (
+      await request.post('/api/v1/activity-logs', {
+        data: {
+          activityName: 'Overlapping errands',
+          kind: 'draining',
+          activityDate: twoDaysAgo,
+          startedAt: nzToIso(twoDaysAgo, '10:30'),
+          endedAt: nzToIso(twoDaysAgo, '11:30'),
+          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: wrongDayCheckIn.id },
+        },
+      })
+    ).json()) as { activity: { id: string } };
+
+    // 2. Verify / (Log) remains strictly distraction-free with NO chronological warning banners (FR-7)
+    await page.goto('/');
+    await expect(page.getByTestId('quick-fatigue-card')).toBeVisible();
+    await expect(page.getByTestId('quick-activity-card')).toBeVisible();
+    await expect(page.getByTestId('data-check-issues-list')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('Order issue');
+
+    // 3. Navigate to Data Check via sidebar -> verify all expected anomalies and Est. badge appear
+    await page.getByRole('link', { name: 'Data Check', exact: true }).click();
+    await expect(page).toHaveURL(/\/data-check$/);
+    const list = page.getByTestId('data-check-issues-list');
+    await expect(list).toBeVisible();
+
+    await expect(list.locator('[data-issue-code="start_checkin_after_end_checkin"]')).toBeVisible();
+    await expect(list.locator('[data-issue-code="overlapping_activities"]')).toBeVisible();
+    await expect(list.locator('[data-issue-code="checkin_date_mismatch"]')).toBeVisible();
+    await expect(list.getByTestId('data-check-estimated-badge').first()).toContainText(
+      'Est. times',
+    );
+
+    // 4. Fix Issue A (wrongDayCheckIn date mismatch): click Edit check-in directly on /data-check
+    const dateMismatchCard = list.locator('[data-issue-code="checkin_date_mismatch"]');
+    await dateMismatchCard.getByTestId(`data-check-edit-fatigue-${wrongDayCheckIn.id}`).click();
+    await expect(page.getByTestId('edit-fatigue-modal')).toBeVisible();
+    await page.getByLabel('Edit fatigue date').fill(twoDaysAgo);
+    await page.getByLabel('Edit fatigue time of day').selectOption('evening');
+    await page.getByTestId('save-edit-fatigue').click();
+    await expect(list.locator('[data-issue-code="checkin_date_mismatch"]')).toHaveCount(0);
+
+    // 5. Fix Issue B (overlapping activities): shift "Overlapping errands" to 18:30–19:30 inline via EditActivityModal
+    const overlapCard = list.locator('[data-issue-code="overlapping_activities"]');
+    await overlapCard.getByTestId(`data-check-edit-activity-${act2.activity.id}`).click();
+    await expect(page.getByTestId('edit-activity-modal')).toBeVisible();
+    await page.getByLabel('Edit activity start time').fill('18:30');
+    await page.getByLabel('Edit activity end time').fill('19:30');
+    await page.getByLabel('Edit activity time of day').selectOption('evening');
+    await expect(page.getByTestId('edit-activity-auto-duration')).toContainText(
+      'Auto-calculated duration: 60 min',
+    );
+    await page.getByTestId('save-edit-activity').click();
+    await expect(list.locator('[data-issue-code="overlapping_activities"]')).toHaveCount(0);
+
+    // 6. Fix Issue C (start check-in after end check-in & time conflict on "Retro walk"):
+    // Open EditActivityModal on Retro walk directly from the order issue card, extend end time to 18:00
+    // (spanning morning -> evening) and swap start/end check-ins so morningCheckIn is start and eveningCheckIn is end
+    const orderCard = list.locator('[data-issue-code="start_checkin_after_end_checkin"]');
+    await orderCard.getByTestId(`data-check-edit-activity-${act1.activity.id}`).click();
+    const editModal = page.getByTestId('edit-activity-modal');
+    await expect(editModal).toBeVisible();
+    await editModal.getByLabel('Edit activity end time').fill('18:00');
+    await editModal.getByTestId('edit-activity-start-checkin-mode-none').click();
+    await editModal.getByTestId(`edit-activity-end-checkin-existing-${eveningCheckIn.id}`).click();
+    await editModal.getByTestId('edit-activity-start-checkin-mode-existing').click();
+    await editModal
+      .getByTestId(`edit-activity-start-checkin-existing-${morningCheckIn.id}`)
+      .click();
+    await page.getByTestId('save-edit-activity').click();
+
+    // 7. All issues should clear immediately into the calm all-clear state and persist across full reload
+    await expect(page.getByTestId('data-check-all-clear')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('data-check-all-clear')).toBeVisible();
+  });
+});

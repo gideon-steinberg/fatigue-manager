@@ -5,6 +5,7 @@ import {
   addCalendarDays,
   computeDurationMinutes,
   deriveTimeOfDay,
+  formatActivityTimeRange,
   formatDateHeader,
   formatDateLong,
   formatDateNumeric,
@@ -137,6 +138,14 @@ describe('en-NZ formatting (day-first, never en-US)', () => {
       'Started 29 Dec, 14:20',
     );
     expect(formatNumber(1234.5)).toBe('1,234.5');
+    expect(
+      formatActivityTimeRange('2026-12-30T01:00:00.000Z', '2026-12-30T02:30:00.000Z', false),
+    ).toBe('14:00–15:30');
+    expect(
+      formatActivityTimeRange('2026-12-30T01:00:00.000Z', '2026-12-30T02:30:00.000Z', true),
+    ).toBe('~14:00–15:30');
+    expect(formatActivityTimeRange('2026-12-30T01:00:00.000Z', null, true)).toBe('~14:00');
+    expect(formatActivityTimeRange(null, null, false)).toBeNull();
   });
 });
 

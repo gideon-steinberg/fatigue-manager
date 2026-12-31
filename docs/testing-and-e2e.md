@@ -1,7 +1,7 @@
 # Fatigue Manager — Testing Strategy & Playwright E2E Suite
 
-> **Status:** Architecture Baseline (Phases 0–1.5 Implemented & Verified)  
-> **Implementation Progress:** Phases 0–1.5 Complete — isolated `fatigue-e2e` Docker stack, containerized Playwright runner, runtime hygiene fixture, and specs `01`–`04` (12/12 tests) are implemented and passing ([Phase 1.5 Stage 2 Completion Report](completion-reports/phase-1.5-stage-2-completion-report.md)).  
+> **Status:** Architecture Baseline (Phases 0–1.6 Implemented & Verified)  
+> **Implementation Progress:** Phases 0–1.6 Complete — isolated `fatigue-e2e` Docker stack, containerized Playwright runner, runtime hygiene fixture, and specs `01`–`05` (13/13 tests) are implemented and passing ([Phase 1.6 Completion Report](completion-reports/phase-1.6-completion-report.md)).  
 > **Primary Consumer:** Google Antigravity (automated verification during and after implementation)
 
 ---

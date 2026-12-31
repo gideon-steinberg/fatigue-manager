@@ -56,13 +56,21 @@ describe('Phase 1.5 Web Application', () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('daily-context-panel')).toBeInTheDocument();
+
+    // Switch back to Log Completed, open optional details: NO manual duration input, HAS "Times are an estimate"
+    fireEvent.click(screen.getByTestId('activity-mode-completed'));
+    fireEvent.click(screen.getByTestId('activity-optional-toggle'));
+    expect(screen.queryByLabelText(/duration/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('activity-times-estimated')).toBeInTheDocument();
+    expect(screen.getByTestId('quick-activity-auto-duration')).toBeInTheDocument();
   });
 
-  it('renders all 5 MVP navigation links in sidebar', () => {
+  it('renders all 6 MVP navigation links in sidebar', () => {
     renderAt('/');
     expect(screen.getByRole('link', { name: 'Log' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: 'Today' })).toHaveAttribute('href', '/today');
     expect(screen.getByRole('link', { name: 'Timeline' })).toHaveAttribute('href', '/timeline');
+    expect(screen.getByRole('link', { name: 'Data Check' })).toHaveAttribute('href', '/data-check');
     expect(screen.getByRole('link', { name: 'Activities & Events' })).toHaveAttribute(
       'href',
       '/library',

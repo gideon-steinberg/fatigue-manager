@@ -182,18 +182,49 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       const now = new Date();
       const startedAt = body.startedAt ? new Date(body.startedAt) : null;
       const endedAt = body.endedAt ? new Date(body.endedAt) : null;
+      const effectiveTimesAreEstimated = body.timesAreEstimated ?? false;
 
-      let effectiveDuration: number | null;
-      if (body.durationMinutes !== undefined) {
-        effectiveDuration = body.durationMinutes;
-      } else if (startedAt && endedAt) {
-        effectiveDuration = computeDurationMinutes(startedAt, endedAt);
-      } else {
-        effectiveDuration = template?.defaultDurationMinutes ?? null;
+      if (effectiveTimesAreEstimated && !startedAt) {
+        return reply
+          .status(400)
+          .send(
+            buildErrorEnvelope(
+              'VALIDATION_ERROR',
+              'timesAreEstimated can only be true when startedAt is provided',
+              [{ path: 'timesAreEstimated', message: 'Requires startedAt to be set' }],
+            ),
+          );
       }
+
+      const effectiveDuration =
+        startedAt && endedAt ? computeDurationMinutes(startedAt, endedAt) : null;
 
       const effectiveDate =
         body.activityDate ?? (startedAt ? getNzDateString(startedAt) : getNzDateString(now));
+
+      if (startedAt && getNzDateString(startedAt) !== effectiveDate) {
+        return reply
+          .status(400)
+          .send(
+            buildErrorEnvelope(
+              'VALIDATION_ERROR',
+              `startedAt must fall on activityDate (${effectiveDate}) in Pacific/Auckland time`,
+              [{ path: 'startedAt', message: 'Activities crossing midnight are not supported' }],
+            ),
+          );
+      }
+      if (endedAt && getNzDateString(endedAt) !== effectiveDate) {
+        return reply
+          .status(400)
+          .send(
+            buildErrorEnvelope(
+              'VALIDATION_ERROR',
+              `endedAt must fall on activityDate (${effectiveDate}) in Pacific/Auckland time`,
+              [{ path: 'endedAt', message: 'Activities crossing midnight are not supported' }],
+            ),
+          );
+      }
+
       const effectiveTimeOfDay: TimeOfDay | null =
         body.timeOfDay !== undefined
           ? body.timeOfDay
@@ -246,6 +277,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               activityDate: effectiveDate,
               startedAt,
               endedAt,
+              timesAreEstimated: effectiveTimesAreEstimated,
               timeOfDay: effectiveTimeOfDay,
               activityTemplateId: effectiveTemplateId,
               activityName: effectiveName,
@@ -364,6 +396,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               activityDate: effectiveDate,
               startedAt,
               endedAt: null,
+              timesAreEstimated: body.timesAreEstimated ?? false,
               timeOfDay: effectiveTimeOfDay,
               activityTemplateId: effectiveTemplateId,
               activityName: effectiveName,
@@ -483,14 +516,34 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           );
       }
 
-      const effectiveDuration =
-        body.durationMinutes !== undefined
-          ? body.durationMinutes
-          : computeDurationMinutes(effectiveStartedAt, effectiveEndedAt);
-
       const effectiveActivityDate = body.activityDate ?? getNzDateString(effectiveStartedAt);
+      if (getNzDateString(effectiveStartedAt) !== effectiveActivityDate) {
+        return reply
+          .status(400)
+          .send(
+            buildErrorEnvelope(
+              'VALIDATION_ERROR',
+              `startedAt must fall on activityDate (${effectiveActivityDate}) in Pacific/Auckland time`,
+              [{ path: 'startedAt', message: 'Activities crossing midnight are not supported' }],
+            ),
+          );
+      }
+      if (getNzDateString(effectiveEndedAt) !== effectiveActivityDate) {
+        return reply
+          .status(400)
+          .send(
+            buildErrorEnvelope(
+              'VALIDATION_ERROR',
+              `endedAt must fall on activityDate (${effectiveActivityDate}) in Pacific/Auckland time`,
+              [{ path: 'endedAt', message: 'Activities crossing midnight are not supported' }],
+            ),
+          );
+      }
+
+      const effectiveDuration = computeDurationMinutes(effectiveStartedAt, effectiveEndedAt);
       const effectiveTimeOfDay =
         body.timeOfDay !== undefined ? body.timeOfDay : deriveTimeOfDay(effectiveStartedAt);
+      const effectiveTimesAreEstimated = body.timesAreEstimated ?? existing.timesAreEstimated;
 
       try {
         const result = await opts.db.transaction(async (tx) => {
@@ -530,6 +583,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               activityDate: effectiveActivityDate,
               startedAt: effectiveStartedAt,
               endedAt: effectiveEndedAt,
+              timesAreEstimated: effectiveTimesAreEstimated,
               timeOfDay: effectiveTimeOfDay,
               startFatigueEntryId: nextStartId,
               endFatigueEntryId: nextEndId,
@@ -617,17 +671,13 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       let effectiveEndedAt = existing.endedAt;
 
       if (existing.status === 'in_progress') {
-        if (
-          body.endFatigueCheckIn !== undefined ||
-          body.endedAt !== undefined ||
-          body.durationMinutes !== undefined
-        ) {
+        if (body.endFatigueCheckIn !== undefined || body.endedAt !== undefined) {
           return reply
             .status(400)
             .send(
               buildErrorEnvelope(
                 'VALIDATION_ERROR',
-                'Cannot set endFatigueCheckIn, endedAt, or durationMinutes on an in-progress activity; use POST /finish instead',
+                'Cannot set endFatigueCheckIn or endedAt on an in-progress activity; use POST /finish instead',
               ),
             );
         }
@@ -646,6 +696,20 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           const newStartedAt = new Date(body.startedAt);
           effectiveStartedAt = newStartedAt;
           effectiveActivityDate = body.activityDate ?? getNzDateString(newStartedAt);
+          if (getNzDateString(newStartedAt) !== effectiveActivityDate) {
+            return reply.status(400).send(
+              buildErrorEnvelope(
+                'VALIDATION_ERROR',
+                `startedAt must fall on activityDate (${effectiveActivityDate}) in Pacific/Auckland time`,
+                [
+                  {
+                    path: 'startedAt',
+                    message: 'Activities crossing midnight are not supported',
+                  },
+                ],
+              ),
+            );
+          }
           effectiveTimeOfDay =
             body.timeOfDay !== undefined ? body.timeOfDay : deriveTimeOfDay(newStartedAt);
           updates.startedAt = newStartedAt;
@@ -653,6 +717,20 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           updates.timeOfDay = effectiveTimeOfDay;
         } else {
           if (body.activityDate !== undefined) {
+            if (existing.startedAt && getNzDateString(existing.startedAt) !== body.activityDate) {
+              return reply.status(400).send(
+                buildErrorEnvelope(
+                  'VALIDATION_ERROR',
+                  `activityDate (${body.activityDate}) must match startedAt's Pacific/Auckland calendar date`,
+                  [
+                    {
+                      path: 'activityDate',
+                      message: 'Activities crossing midnight are not supported',
+                    },
+                  ],
+                ),
+              );
+            }
             effectiveActivityDate = body.activityDate;
             updates.activityDate = body.activityDate;
           }
@@ -660,6 +738,9 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             effectiveTimeOfDay = body.timeOfDay;
             updates.timeOfDay = body.timeOfDay;
           }
+        }
+        if (body.timesAreEstimated !== undefined) {
+          updates.timesAreEstimated = body.timesAreEstimated;
         }
       } else {
         if (body.activityDate !== undefined) {
@@ -709,6 +790,38 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             );
         }
 
+        if (
+          body.activityDate !== undefined ||
+          body.startedAt !== undefined ||
+          body.endedAt !== undefined
+        ) {
+          if (effectiveStartedAt && getNzDateString(effectiveStartedAt) !== effectiveActivityDate) {
+            return reply.status(400).send(
+              buildErrorEnvelope(
+                'VALIDATION_ERROR',
+                `startedAt must fall on activityDate (${effectiveActivityDate}) in Pacific/Auckland time`,
+                [
+                  {
+                    path: 'startedAt',
+                    message: 'Activities crossing midnight are not supported',
+                  },
+                ],
+              ),
+            );
+          }
+          if (effectiveEndedAt && getNzDateString(effectiveEndedAt) !== effectiveActivityDate) {
+            return reply
+              .status(400)
+              .send(
+                buildErrorEnvelope(
+                  'VALIDATION_ERROR',
+                  `endedAt must fall on activityDate (${effectiveActivityDate}) in Pacific/Auckland time`,
+                  [{ path: 'endedAt', message: 'Activities crossing midnight are not supported' }],
+                ),
+              );
+          }
+        }
+
         if (body.startedAt !== undefined) {
           updates.startedAt = effectiveStartedAt;
         }
@@ -716,14 +829,28 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           updates.endedAt = effectiveEndedAt;
         }
 
-        if (body.durationMinutes !== undefined) {
-          updates.durationMinutes = body.durationMinutes;
-        } else if (
-          (body.startedAt !== undefined || body.endedAt !== undefined) &&
-          effectiveStartedAt &&
-          effectiveEndedAt
-        ) {
-          updates.durationMinutes = computeDurationMinutes(effectiveStartedAt, effectiveEndedAt);
+        if (body.startedAt !== undefined || body.endedAt !== undefined) {
+          updates.durationMinutes =
+            effectiveStartedAt && effectiveEndedAt
+              ? computeDurationMinutes(effectiveStartedAt, effectiveEndedAt)
+              : null;
+        }
+
+        if (body.timesAreEstimated === true && !effectiveStartedAt) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope(
+                'VALIDATION_ERROR',
+                'timesAreEstimated can only be true when startedAt is provided',
+                [{ path: 'timesAreEstimated', message: 'Requires startedAt to be set' }],
+              ),
+            );
+        }
+        if (body.timesAreEstimated !== undefined) {
+          updates.timesAreEstimated = body.timesAreEstimated;
+        } else if (!effectiveStartedAt && existing.timesAreEstimated) {
+          updates.timesAreEstimated = false;
         }
       }
 

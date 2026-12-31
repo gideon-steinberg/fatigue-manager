@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom';
 import {
   CalendarDays,
+  ClipboardCheck,
   ClipboardPenLine,
   Clock3,
   FolderKanban,
@@ -21,6 +22,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Log', icon: ClipboardPenLine, end: true },
   { to: '/today', label: 'Today', icon: CalendarDays, end: false },
   { to: '/timeline', label: 'Timeline', icon: Clock3, end: false },
+  { to: '/data-check', label: 'Data Check', icon: ClipboardCheck, end: false },
   { to: '/library', label: 'Activities & Events', icon: FolderKanban, end: false },
   { to: '/settings', label: 'Settings & Data', icon: Settings, end: false },
 ] as const;

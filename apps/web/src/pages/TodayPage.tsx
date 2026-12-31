@@ -2,18 +2,15 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
-  ACTIVITY_KIND_VALUES,
-  TIME_OF_DAY_VALUES,
   addCalendarDays,
+  formatActivityTimeRange,
   formatDateHeader,
   formatTime24h,
   getNzDateString,
-  type ActivityKind,
   type ActivityLog,
   type DailyContextEntry,
   type FatigueEntry,
   type TimeOfDay,
-  type UpdateActivityLogInput,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
 import {
@@ -26,24 +23,15 @@ import {
   useDeleteDailyContextEntry,
   useDeleteFatigueEntry,
   useFatigueEntries,
-  useUpdateActivityLog,
   useUpdateDailyContextEntry,
-  useUpdateFatigueEntry,
 } from '../api/hooks';
-import {
-  ActivityCheckInPicker,
-  createEmptyNewCheckInDraft,
-  createExistingCheckInDraft,
-  createNoneCheckInDraft,
-  draftToActivityCheckInInput,
-  getSelectedExistingId,
-  type CheckInDraft,
-} from '../components/ActivityCheckInPicker';
 import {
   ACTIVITY_KIND_META,
   formatActivityFatigueSummary,
   getFatigueBadgeColors,
 } from '../components/activityKindMeta';
+import { EditActivityModal } from '../components/EditActivityModal';
+import { EditFatigueModal } from '../components/EditFatigueModal';
 import { useToast } from '../components/ToastProvider';
 
 const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
@@ -102,9 +90,7 @@ export function TodayPage() {
   const { data: factorTemplates = [] } = useDailyFactorTemplates();
 
   // Mutations
-  const updateFatigue = useUpdateFatigueEntry();
   const deleteFatigue = useDeleteFatigueEntry();
-  const updateActivity = useUpdateActivityLog();
   const deleteActivity = useDeleteActivityLog();
   const createContext = useCreateDailyContextEntry();
   const updateContext = useUpdateDailyContextEntry();
@@ -126,25 +112,9 @@ export function TodayPage() {
   // Feed-level calm error notice (e.g. 409 when deleting an activity's ending check-in)
   const [feedError, setFeedError] = useState<string | null>(null);
 
-  // Inline Fatigue Edit state
-  const [editingFatigueId, setEditingFatigueId] = useState<string | null>(null);
-  const [editFatigueLevel, setEditFatigueLevel] = useState(5);
-  const [editFatigueTod, setEditFatigueTod] = useState<TimeOfDay>('morning');
-  const [editFatigueCrash, setEditFatigueCrash] = useState(false);
-  const [editFatigueNotes, setEditFatigueNotes] = useState('');
-
-  // Inline Activity Edit state
-  const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
-  const [editActivityName, setEditActivityName] = useState('');
-  const [editActivityKind, setEditActivityKind] = useState<ActivityKind>('draining');
-  const [editActivityCategory, setEditActivityCategory] = useState('');
-  const [editActivityDuration, setEditActivityDuration] = useState('');
-  const [editActivityNotes, setEditActivityNotes] = useState('');
-  const [editActivityStartCheckIn, setEditActivityStartCheckIn] =
-    useState<CheckInDraft>(createNoneCheckInDraft);
-  const [editActivityEndCheckIn, setEditActivityEndCheckIn] = useState<CheckInDraft>(
-    createEmptyNewCheckInDraft,
-  );
+  // Modal Edit state (reusable across Today & Data Check)
+  const [editingFatigue, setEditingFatigue] = useState<FatigueEntry | null>(null);
+  const [editingActivity, setEditingActivity] = useState<ActivityLog | null>(null);
 
   const feedItems = useMemo<FeedItem[]>(() => {
     const items: FeedItem[] = [];
@@ -235,34 +205,6 @@ export function TodayPage() {
     showToast({ message: 'Daily context updated' });
   };
 
-  const startEditFatigue = (entry: FatigueEntry) => {
-    setFeedError(null);
-    setEditingFatigueId(entry.id);
-    setEditFatigueLevel(entry.fatigueLevel);
-    setEditFatigueTod(entry.timeOfDay);
-    setEditFatigueCrash(entry.isCrashFlare);
-    setEditFatigueNotes(entry.notes ?? '');
-  };
-
-  const handleSaveFatigueEdit = async (id: string) => {
-    setFeedError(null);
-    try {
-      await updateFatigue.mutateAsync({
-        id,
-        input: {
-          fatigueLevel: editFatigueLevel,
-          timeOfDay: editFatigueTod,
-          isCrashFlare: editFatigueCrash,
-          notes: editFatigueNotes.trim() || null,
-        },
-      });
-      setEditingFatigueId(null);
-      showToast({ message: 'Check-in updated' });
-    } catch (err) {
-      setFeedError(err instanceof ApiClientError ? err.message : 'Could not update check-in.');
-    }
-  };
-
   const handleDeleteFatigue = async (id: string) => {
     setFeedError(null);
     try {
@@ -270,83 +212,6 @@ export function TodayPage() {
       showToast({ message: 'Check-in deleted' });
     } catch (err) {
       setFeedError(err instanceof ApiClientError ? err.message : 'Could not delete check-in.');
-    }
-  };
-
-  const startEditActivity = (log: ActivityLog) => {
-    setFeedError(null);
-    setEditingActivityId(log.id);
-    setEditActivityName(log.activityName);
-    setEditActivityKind(log.kind);
-    setEditActivityCategory(log.category ?? '');
-    setEditActivityDuration(log.durationMinutes !== null ? String(log.durationMinutes) : '');
-    setEditActivityNotes(log.notes ?? '');
-    setEditActivityStartCheckIn(
-      log.startFatigueEntryId
-        ? createExistingCheckInDraft(log.startFatigueEntryId)
-        : createNoneCheckInDraft(),
-    );
-    setEditActivityEndCheckIn(
-      log.endFatigueEntryId
-        ? createExistingCheckInDraft(log.endFatigueEntryId)
-        : createEmptyNewCheckInDraft(),
-    );
-  };
-
-  const handleSaveActivityEdit = async (log: ActivityLog) => {
-    setFeedError(null);
-    if (!editActivityName.trim()) {
-      setFeedError('Activity name is required.');
-      return;
-    }
-
-    const startInput = draftToActivityCheckInInput(editActivityStartCheckIn);
-    if (editActivityStartCheckIn.mode !== 'none' && !startInput) {
-      setFeedError('Finish selecting the starting check-in or switch it to None.');
-      return;
-    }
-
-    const endInput = draftToActivityCheckInInput(editActivityEndCheckIn);
-    if (!endInput) {
-      setFeedError('Select or attach an ending fatigue check-in (1–10).');
-      return;
-    }
-
-    const parsedDuration =
-      editActivityDuration.trim().length > 0 ? Number(editActivityDuration.trim()) : null;
-
-    const input: UpdateActivityLogInput = {
-      activityName: editActivityName.trim(),
-      kind: editActivityKind,
-      category: editActivityCategory.trim() || null,
-      durationMinutes:
-        parsedDuration !== null && Number.isInteger(parsedDuration) && parsedDuration > 0
-          ? parsedDuration
-          : null,
-      notes: editActivityNotes.trim() || null,
-    };
-
-    if (editActivityStartCheckIn.mode === 'none') {
-      if (log.startFatigueEntryId !== null) {
-        input.startFatigueCheckIn = null;
-      }
-    } else if (
-      startInput &&
-      !(startInput.mode === 'existing' && startInput.fatigueEntryId === log.startFatigueEntryId)
-    ) {
-      input.startFatigueCheckIn = startInput;
-    }
-
-    if (!(endInput.mode === 'existing' && endInput.fatigueEntryId === log.endFatigueEntryId)) {
-      input.endFatigueCheckIn = endInput;
-    }
-
-    try {
-      await updateActivity.mutateAsync({ id: log.id, input });
-      setEditingActivityId(null);
-      showToast({ message: 'Activity updated' });
-    } catch (err) {
-      setFeedError(err instanceof ApiClientError ? err.message : 'Could not update activity.');
     }
   };
 
@@ -669,7 +534,6 @@ export function TodayPage() {
               if (item.type === 'fatigue') {
                 const { entry } = item;
                 const clockTime = getFatigueClockTime(entry);
-                const isEditing = editingFatigueId === entry.id;
                 const badgeColors = getFatigueBadgeColors(entry.fatigueLevel);
 
                 return (
@@ -679,171 +543,84 @@ export function TodayPage() {
                     className="py-3 first:pt-0 last:pb-0"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
-                    {isEditing ? (
-                      <div
-                        className="space-y-3 rounded-lg border p-3"
-                        style={{
-                          backgroundColor: 'var(--bg-canvas)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <div className="flex flex-wrap items-center gap-3">
-                          <label className="flex items-center gap-1.5 text-xs">
-                            <span>Level:</span>
-                            <select
-                              aria-label="Edit fatigue level"
-                              value={editFatigueLevel}
-                              onChange={(e) => setEditFatigueLevel(Number(e.target.value))}
-                              className="rounded border px-2 py-1 text-xs"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                borderColor: 'var(--border-subtle)',
-                              }}
-                            >
-                              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                                <option key={n} value={n}>
-                                  {n}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="flex items-center gap-1.5 text-xs">
-                            <span>Time of day:</span>
-                            <select
-                              aria-label="Edit fatigue time of day"
-                              value={editFatigueTod}
-                              onChange={(e) => setEditFatigueTod(e.target.value as TimeOfDay)}
-                              className="rounded border px-2 py-1 text-xs"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                borderColor: 'var(--border-subtle)',
-                              }}
-                            >
-                              {TIME_OF_DAY_VALUES.map((tod) => (
-                                <option key={tod} value={tod}>
-                                  {TIME_OF_DAY_LABELS[tod]}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="flex items-center gap-1.5 text-xs">
-                            <input
-                              type="checkbox"
-                              aria-label="Edit crash flare"
-                              checked={editFatigueCrash}
-                              onChange={(e) => setEditFatigueCrash(e.target.checked)}
-                            />
-                            <span>Crash / PEM flare</span>
-                          </label>
-                        </div>
-                        <input
-                          type="text"
-                          aria-label="Edit fatigue notes"
-                          value={editFatigueNotes}
-                          onChange={(e) => setEditFatigueNotes(e.target.value)}
-                          placeholder="Notes..."
-                          className="w-full rounded border px-2.5 py-1.5 text-xs"
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex flex-wrap items-center gap-2.5 text-sm">
+                        <span
+                          className="w-28 shrink-0 font-mono text-xs"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {clockTime ?? TIME_OF_DAY_LABELS[entry.timeOfDay]}
+                        </span>
+                        <span
+                          className="rounded-md px-2 py-0.5 text-xs font-semibold"
                           style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: badgeColors.bg,
+                            color: badgeColors.color,
                           }}
-                        />
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveFatigueEdit(entry.id)}
-                            className="rounded px-3 py-1 text-xs font-semibold text-white"
-                            style={{ backgroundColor: 'var(--accent-primary)' }}
-                          >
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingFatigueId(null)}
-                            className="text-xs"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="flex flex-wrap items-center gap-2.5 text-sm">
-                          <span
-                            className="w-14 shrink-0 font-mono text-xs"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            {clockTime ?? TIME_OF_DAY_LABELS[entry.timeOfDay]}
+                        >
+                          Fatigue {entry.fatigueLevel}
+                        </span>
+                        {clockTime && (
+                          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            ({TIME_OF_DAY_LABELS[entry.timeOfDay]})
                           </span>
+                        )}
+                        {entry.isCrashFlare && (
                           <span
-                            className="rounded-md px-2 py-0.5 text-xs font-semibold"
+                            className="rounded-full border px-2 py-0.5 text-xs font-semibold"
                             style={{
-                              backgroundColor: badgeColors.bg,
-                              color: badgeColors.color,
+                              backgroundColor: 'var(--accent-crash-soft)',
+                              borderColor: 'var(--accent-crash)',
+                              color: 'var(--accent-crash)',
                             }}
                           >
-                            Fatigue {entry.fatigueLevel}
+                            Crash / PEM
                           </span>
-                          {clockTime && (
-                            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                              ({TIME_OF_DAY_LABELS[entry.timeOfDay]})
-                            </span>
-                          )}
-                          {entry.isCrashFlare && (
-                            <span
-                              className="rounded-full border px-2 py-0.5 text-xs font-semibold"
-                              style={{
-                                backgroundColor: 'var(--accent-crash-soft)',
-                                borderColor: 'var(--accent-crash)',
-                                color: 'var(--accent-crash)',
-                              }}
-                            >
-                              Crash / PEM
-                            </span>
-                          )}
-                          {entry.linkedActivities.map((ref) => (
-                            <span
-                              key={`${ref.activityLogId}-${ref.role}`}
-                              data-testid={`today-fatigue-link-${ref.activityLogId}-${ref.role}`}
-                              className="rounded border px-1.5 py-0.5 text-[11px]"
-                              style={{
-                                backgroundColor: 'var(--bg-subtle)',
-                                borderColor: 'var(--border-subtle)',
-                                color: 'var(--text-secondary)',
-                              }}
-                            >
-                              {ref.role === 'start' ? 'Start' : 'End'} · {ref.activityName}
-                            </span>
-                          ))}
-                          {entry.notes && (
-                            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                              — {entry.notes}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            aria-label="Edit fatigue check-in"
-                            onClick={() => startEditFatigue(entry)}
-                            className="rounded p-1 hover:opacity-75"
-                            style={{ color: 'var(--text-secondary)' }}
+                        )}
+                        {entry.linkedActivities.map((ref) => (
+                          <span
+                            key={`${ref.activityLogId}-${ref.role}`}
+                            data-testid={`today-fatigue-link-${ref.activityLogId}-${ref.role}`}
+                            className="rounded border px-1.5 py-0.5 text-[11px]"
+                            style={{
+                              backgroundColor: 'var(--bg-subtle)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
                           >
-                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Delete fatigue check-in"
-                            onClick={() => void handleDeleteFatigue(entry.id)}
-                            className="rounded p-1 hover:opacity-75"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
+                            {ref.role === 'start' ? 'Start' : 'End'} · {ref.activityName}
+                          </span>
+                        ))}
+                        {entry.notes && (
+                          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            — {entry.notes}
+                          </span>
+                        )}
                       </div>
-                    )}
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          aria-label="Edit fatigue check-in"
+                          onClick={() => {
+                            setFeedError(null);
+                            setEditingFatigue(entry);
+                          }}
+                          className="rounded p-1 hover:opacity-75"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Delete fatigue check-in"
+                          onClick={() => void handleDeleteFatigue(entry.id)}
+                          className="rounded p-1 hover:opacity-75"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
                   </li>
                 );
               }
@@ -851,12 +628,13 @@ export function TodayPage() {
               const { log } = item;
               const kindMeta = ACTIVITY_KIND_META[log.kind];
               const fatigueSummary = formatActivityFatigueSummary(log);
-              const isEditing = editingActivityId === log.id;
-              const timeLabel = log.startedAt
-                ? formatTime24h(log.startedAt)
-                : log.timeOfDay
-                  ? TIME_OF_DAY_LABELS[log.timeOfDay]
-                  : '—';
+              const timeRange = formatActivityTimeRange(
+                log.startedAt,
+                log.endedAt,
+                log.timesAreEstimated,
+              );
+              const timeLabel =
+                timeRange ?? (log.timeOfDay ? TIME_OF_DAY_LABELS[log.timeOfDay] : '—');
 
               return (
                 <li
@@ -865,198 +643,101 @@ export function TodayPage() {
                   className="py-3 first:pt-0 last:pb-0"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  {isEditing ? (
-                    <div
-                      className="space-y-3 rounded-lg border p-3"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      <div className="grid grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          aria-label="Edit activity name"
-                          value={editActivityName}
-                          onChange={(e) => setEditActivityName(e.target.value)}
-                          className="rounded border px-2 py-1 text-xs"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        />
-                        <select
-                          aria-label="Edit activity expected outcome"
-                          value={editActivityKind}
-                          onChange={(e) => setEditActivityKind(e.target.value as ActivityKind)}
-                          className="rounded border px-2 py-1 text-xs"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        >
-                          {ACTIVITY_KIND_VALUES.map((option) => (
-                            <option key={option} value={option}>
-                              {ACTIVITY_KIND_META[option].label}
-                            </option>
-                          ))}
-                        </select>
-                        <input
-                          type="text"
-                          aria-label="Edit activity category"
-                          value={editActivityCategory}
-                          onChange={(e) => setEditActivityCategory(e.target.value)}
-                          placeholder="Category"
-                          className="rounded border px-2 py-1 text-xs"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        />
-                        <input
-                          type="number"
-                          min={1}
-                          aria-label="Edit activity duration"
-                          value={editActivityDuration}
-                          onChange={(e) => setEditActivityDuration(e.target.value)}
-                          placeholder="Minutes"
-                          className="rounded border px-2 py-1 text-xs"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        />
-                        <input
-                          type="text"
-                          aria-label="Edit activity notes"
-                          value={editActivityNotes}
-                          onChange={(e) => setEditActivityNotes(e.target.value)}
-                          placeholder="Notes"
-                          className="col-span-2 rounded border px-2 py-1 text-xs"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <ActivityCheckInPicker
-                          label="Starting fatigue check-in (optional)"
-                          required={false}
-                          collapsible
-                          defaultOpen={Boolean(log.startFatigueEntryId)}
-                          date={log.activityDate}
-                          value={editActivityStartCheckIn}
-                          onChange={setEditActivityStartCheckIn}
-                          excludeFatigueEntryId={getSelectedExistingId(editActivityEndCheckIn)}
-                          testIdPrefix={`today-edit-start-${log.id}`}
-                          compact
-                        />
-                        <ActivityCheckInPicker
-                          label="Ending fatigue check-in"
-                          required
-                          date={log.activityDate}
-                          value={editActivityEndCheckIn}
-                          onChange={setEditActivityEndCheckIn}
-                          excludeFatigueEntryId={getSelectedExistingId(editActivityStartCheckIn)}
-                          testIdPrefix={`today-edit-end-${log.id}`}
-                          compact
-                        />
-                      </div>
-
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleSaveActivityEdit(log)}
-                          className="rounded px-3 py-1 text-xs font-semibold text-white"
-                          style={{ backgroundColor: 'var(--accent-primary)' }}
-                        >
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingActivityId(null)}
-                          className="text-xs"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex flex-wrap items-center gap-2.5 text-sm">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-2.5 text-sm">
+                      <span
+                        data-testid={`today-activity-time-${log.id}`}
+                        className="w-28 shrink-0 font-mono text-xs"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {timeLabel}
+                      </span>
+                      <span
+                        className="rounded-md px-2 py-0.5 text-xs font-semibold"
+                        style={{
+                          backgroundColor: kindMeta.soft,
+                          color: kindMeta.accent,
+                        }}
+                      >
+                        {kindMeta.symbol} {log.activityName}
+                      </span>
+                      {log.timesAreEstimated && (
                         <span
-                          className="w-14 shrink-0 font-mono text-xs"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          {timeLabel}
-                        </span>
-                        <span
-                          className="rounded-md px-2 py-0.5 text-xs font-semibold"
+                          data-testid={`today-activity-estimated-${log.id}`}
+                          className="rounded border px-1.5 py-0.5 text-[11px] font-medium"
                           style={{
-                            backgroundColor: kindMeta.soft,
-                            color: kindMeta.accent,
+                            backgroundColor: 'var(--bg-subtle)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
                           }}
                         >
-                          {kindMeta.symbol} {log.activityName}
+                          est.
                         </span>
-                        {fatigueSummary && (
-                          <span
-                            data-testid={`today-activity-fatigue-${log.id}`}
-                            className="text-xs font-medium"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {fatigueSummary}
-                            {log.durationMinutes !== null ? ` · ${log.durationMinutes}m` : ''}
-                          </span>
-                        )}
-                        {log.category && (
-                          <span
-                            className="rounded px-1.5 py-0.5 text-xs"
-                            style={{
-                              backgroundColor: 'var(--bg-subtle)',
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            {log.category}
-                          </span>
-                        )}
-                        {log.notes && (
-                          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                            — {log.notes}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <button
-                          type="button"
-                          aria-label={`Edit ${log.activityName}`}
-                          onClick={() => startEditActivity(log)}
-                          className="rounded p-1 hover:opacity-75"
-                          style={{ color: 'var(--text-secondary)' }}
+                      )}
+                      {fatigueSummary && (
+                        <span
+                          data-testid={`today-activity-fatigue-${log.id}`}
+                          className="text-xs font-medium"
+                          style={{ color: 'var(--text-primary)' }}
                         >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${log.activityName}`}
-                          onClick={() => void handleDeleteActivity(log)}
-                          className="rounded p-1 hover:opacity-75"
-                          style={{ color: 'var(--text-secondary)' }}
+                          {fatigueSummary}
+                          {log.durationMinutes !== null ? ` · ${log.durationMinutes}m` : ''}
+                        </span>
+                      )}
+                      {log.category && (
+                        <span
+                          className="rounded px-1.5 py-0.5 text-xs"
+                          style={{
+                            backgroundColor: 'var(--bg-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
                         >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
+                          {log.category}
+                        </span>
+                      )}
+                      {log.notes && (
+                        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                          — {log.notes}
+                        </span>
+                      )}
                     </div>
-                  )}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Edit ${log.activityName}`}
+                        onClick={() => {
+                          setFeedError(null);
+                          setEditingActivity(log);
+                        }}
+                        className="rounded p-1 hover:opacity-75"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${log.activityName}`}
+                        onClick={() => void handleDeleteActivity(log)}
+                        className="rounded p-1 hover:opacity-75"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
                 </li>
               );
             })}
           </ul>
         )}
       </div>
+
+      {editingFatigue && (
+        <EditFatigueModal entry={editingFatigue} onClose={() => setEditingFatigue(null)} />
+      )}
+      {editingActivity && (
+        <EditActivityModal activity={editingActivity} onClose={() => setEditingActivity(null)} />
+      )}
     </section>
   );
 }

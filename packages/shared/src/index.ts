@@ -7,3 +7,4 @@ export * from './schemas/settings.js';
 export * from './schemas/fatigue.js';
 export * from './schemas/activity.js';
 export * from './schemas/dailyContext.js';
+export * from './schemas/dataChecks.js';

@@ -77,6 +77,7 @@ export function serializeActivityLog(
     activityDate: row.activityDate,
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
     endedAt: row.endedAt ? row.endedAt.toISOString() : null,
+    timesAreEstimated: row.timesAreEstimated,
     timeOfDay: (row.timeOfDay as TimeOfDay | null) ?? null,
     activityTemplateId: row.activityTemplateId,
     activityName: row.activityName,

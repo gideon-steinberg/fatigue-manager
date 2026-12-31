@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   ACTIVITY_KIND_VALUES,
   TIME_OF_DAY_VALUES,
+  computeDurationMinutes,
   formatDateShort,
   getNzDateString,
   nzDateAndTimeToIso,
@@ -55,10 +56,10 @@ export function QuickActivityCard({
   const [endCheckIn, setEndCheckIn] = useState<CheckInDraft>(createEmptyNewCheckInDraft);
   const [pickerResetKey, setPickerResetKey] = useState(0);
   const [category, setCategory] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState('');
   const [activityDate, setActivityDate] = useState(todayNz);
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
+  const [timesAreEstimated, setTimesAreEstimated] = useState(false);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDay | ''>('');
   const [notes, setNotes] = useState('');
   const [optionalOpen, setOptionalOpen] = useState(false);
@@ -84,13 +85,31 @@ export function QuickActivityCard({
     );
   }, [templates, search]);
 
+  const autoDurationPreview = useMemo(() => {
+    if (!startTime && !endTime) {
+      return { minutes: null as number | null, error: null as string | null };
+    }
+    if (endTime && !startTime) {
+      return { minutes: null, error: 'Enter a start time when setting an end time.' };
+    }
+    if (!endTime) {
+      return { minutes: null, error: null };
+    }
+    try {
+      const startIso = nzDateAndTimeToIso(activityDate, startTime);
+      const endIso = nzDateAndTimeToIso(activityDate, endTime);
+      return { minutes: computeDurationMinutes(startIso, endIso), error: null };
+    } catch {
+      return { minutes: null, error: 'End time must be at or after start time.' };
+    }
+  }, [activityDate, startTime, endTime]);
+
   const handleKindChange = (nextKind: ActivityKind) => {
     setKind(nextKind);
     if (selectedTemplate && selectedTemplate.kind !== nextKind) {
       setSelectedTemplate(null);
       setActivityName('');
       setCategory('');
-      setDurationMinutes('');
     }
     setErrorMessage(null);
   };
@@ -100,16 +119,12 @@ export function QuickActivityCard({
       setSelectedTemplate(null);
       setActivityName('');
       setCategory('');
-      setDurationMinutes('');
       return;
     }
     setSelectedTemplate(template);
     setActivityName(template.name);
     setSaveToLibrary(false);
     setCategory(template.category ?? '');
-    setDurationMinutes(
-      template.defaultDurationMinutes !== null ? String(template.defaultDurationMinutes) : '',
-    );
     setErrorMessage(null);
     setConflictMessage(null);
   };
@@ -123,10 +138,10 @@ export function QuickActivityCard({
     setEndCheckIn(createEmptyNewCheckInDraft());
     setPickerResetKey((k) => k + 1);
     setCategory('');
-    setDurationMinutes('');
     setActivityDate(getNzDateString());
     setStartTime('');
     setEndTime('');
+    setTimesAreEstimated(false);
     setTimeOfDay('');
     setNotes('');
     setOptionalOpen(false);
@@ -154,7 +169,6 @@ export function QuickActivityCard({
       return;
     }
 
-    let parsedDuration: number | undefined;
     let endCheckInInput = null as ReturnType<typeof draftToActivityCheckInInput>;
 
     if (mode === 'completed') {
@@ -173,15 +187,6 @@ export function QuickActivityCard({
       ) {
         setErrorMessage('Starting and ending check-ins must be different entries.');
         return;
-      }
-
-      if (durationMinutes.trim().length > 0) {
-        const num = Number(durationMinutes.trim());
-        if (!Number.isInteger(num) || num < 1) {
-          setErrorMessage('Duration must be a positive whole number of minutes.');
-          return;
-        }
-        parsedDuration = num;
       }
     }
 
@@ -212,7 +217,7 @@ export function QuickActivityCard({
           name: trimmedName,
           kind,
           category: trimmedCategory,
-          defaultDurationMinutes: parsedDuration ?? null,
+          defaultDurationMinutes: autoDurationPreview.minutes ?? null,
         });
         templateIdToLink = createdTemplate.id;
       }
@@ -241,7 +246,7 @@ export function QuickActivityCard({
           activityDate,
           ...(startedAtIso ? { startedAt: startedAtIso } : {}),
           ...(endedAtIso ? { endedAt: endedAtIso } : {}),
-          ...(parsedDuration !== undefined ? { durationMinutes: parsedDuration } : {}),
+          ...(startedAtIso ? { timesAreEstimated } : {}),
           ...(timeOfDay ? { timeOfDay } : {}),
           notes: trimmedNotes,
         });
@@ -557,50 +562,18 @@ export function QuickActivityCard({
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-xs">
-                    <span style={{ color: 'var(--text-secondary)' }}>Duration (min)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label="Activity duration (minutes)"
-                      value={durationMinutes}
-                      onChange={(e) => setDurationMinutes(e.target.value)}
-                      placeholder="e.g. 45"
-                      className="rounded-md border px-2 py-1 text-xs"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs">
-                    <span style={{ color: 'var(--text-secondary)' }}>Time of day</span>
-                    <select
-                      aria-label="Activity time of day"
-                      value={timeOfDay}
-                      onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay | '')}
-                      className="rounded-md border px-2 py-1 text-xs"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <option value="">Auto / none</option>
-                      {TIME_OF_DAY_VALUES.map((tod) => (
-                        <option key={tod} value={tod}>
-                          {tod.charAt(0).toUpperCase() + tod.slice(1)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs">
                     <span style={{ color: 'var(--text-secondary)' }}>Start time (24h)</span>
                     <input
                       type="time"
                       aria-label="Activity start time"
                       value={startTime}
-                      onChange={(e) => setStartTime(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setStartTime(next);
+                        if (!next) {
+                          setTimesAreEstimated(false);
+                        }
+                      }}
                       className="rounded-md border px-2 py-1 text-xs"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
@@ -623,6 +596,57 @@ export function QuickActivityCard({
                         color: 'var(--text-primary)',
                       }}
                     />
+                  </label>
+                  <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span
+                      data-testid="quick-activity-auto-duration"
+                      style={{
+                        color: autoDurationPreview.error
+                          ? 'var(--accent-crash)'
+                          : 'var(--text-secondary)',
+                      }}
+                    >
+                      {autoDurationPreview.error
+                        ? autoDurationPreview.error
+                        : autoDurationPreview.minutes !== null
+                          ? `Auto-calculated duration: ${autoDurationPreview.minutes} min`
+                          : 'Duration auto-calculates from start & end times'}
+                    </span>
+                    <label
+                      className={`flex items-center gap-1.5 ${startTime ? 'cursor-pointer' : 'opacity-50'}`}
+                    >
+                      <input
+                        type="checkbox"
+                        data-testid="activity-times-estimated"
+                        aria-label="Times are an estimate"
+                        disabled={!startTime}
+                        checked={timesAreEstimated}
+                        onChange={(e) => setTimesAreEstimated(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded"
+                      />
+                      <span style={{ color: 'var(--text-secondary)' }}>Times are an estimate</span>
+                    </label>
+                  </div>
+                  <label className="col-span-2 flex flex-col gap-1 text-xs">
+                    <span style={{ color: 'var(--text-secondary)' }}>Time of day</span>
+                    <select
+                      aria-label="Activity time of day"
+                      value={timeOfDay}
+                      onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay | '')}
+                      className="rounded-md border px-2 py-1 text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <option value="">Auto / none</option>
+                      {TIME_OF_DAY_VALUES.map((tod) => (
+                        <option key={tod} value={tod}>
+                          {tod.charAt(0).toUpperCase() + tod.slice(1)}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <label className="col-span-2 flex flex-col gap-1 text-xs">
                     <span style={{ color: 'var(--text-secondary)' }}>Notes</span>
