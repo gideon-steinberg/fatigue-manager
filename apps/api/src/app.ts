@@ -14,8 +14,11 @@ import { dailyContextRoutes } from './routes/dailyContext.js';
 import { dailyFactorTemplateRoutes } from './routes/dailyFactorTemplates.js';
 import { dataCheckRoutes } from './routes/dataChecks.js';
 import { eventRoutes } from './routes/events.js';
+import { exportRoutes } from './routes/export.js';
 import { fatigueRoutes } from './routes/fatigue.js';
 import { healthRoutes } from './routes/health.js';
+import { settingsRoutes } from './routes/settings.js';
+import { timelineRoutes } from './routes/timeline.js';
 import { buildErrorEnvelope } from './utils/errors.js';
 
 export interface BuildAppOptions {
@@ -88,6 +91,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(healthRoutes, { pool: options.dbClient.pool });
+  await app.register(settingsRoutes, { db: options.dbClient.db });
   await app.register(fatigueRoutes, { db: options.dbClient.db });
   await app.register(activityTemplateRoutes, { db: options.dbClient.db });
   await app.register(activityLogRoutes, { db: options.dbClient.db });
@@ -95,6 +99,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(dailyContextRoutes, { db: options.dbClient.db });
   await app.register(dataCheckRoutes, { db: options.dbClient.db });
   await app.register(eventRoutes, { db: options.dbClient.db });
+  await app.register(timelineRoutes, { db: options.dbClient.db });
+  await app.register(exportRoutes, { db: options.dbClient.db });
 
   return app;
 }

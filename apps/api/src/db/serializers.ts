@@ -9,7 +9,9 @@ import type {
   FatigueEntry,
   LinkedActivityRef,
   LinkedFatigueSummary,
+  Theme,
   UpcomingEvent,
+  UserSettings,
 } from '@fatigue/shared';
 import type {
   ActivityLogRow,
@@ -18,7 +20,15 @@ import type {
   DailyFactorTemplateRow,
   FatigueEntryRow,
   UpcomingEventRow,
+  UserSettingsRow,
 } from './schema.js';
+
+export function serializeUserSettings(row: UserSettingsRow): UserSettings {
+  return {
+    theme: row.theme as Theme,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
 
 export function serializeLinkedFatigueSummary(row: FatigueEntryRow): LinkedFatigueSummary {
   return {

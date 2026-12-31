@@ -1,6 +1,6 @@
 # Fatigue Manager — Database Backup & Restore Guide
 
-> **Authoritative Restore Path:** PostgreSQL `pg_dump` / `pg_restore` via `scripts/backup-db.ps1` and `scripts/restore-db.ps1` is the **sole supported backup and restore mechanism** for Fatigue Manager (NFR-7). Application-level JSON/CSV exports (added in Phase 3) are strictly one-way for portability and ad-hoc AI analysis.
+> **Authoritative Restore Path:** PostgreSQL `pg_dump` / `pg_restore` via `scripts/backup-db.ps1` and `scripts/restore-db.ps1` is the **sole supported backup and restore mechanism** for Fatigue Manager (NFR-7). Application-level JSON/CSV exports are strictly one-way for portability and ad-hoc AI analysis.
 
 ---
 
@@ -57,7 +57,7 @@ docker compose exec -T postgres pg_restore --list /tmp/verify.dump
 docker compose exec -T postgres rm -f /tmp/verify.dump
 ```
 
-A valid dump prints its archive header (`Archive created at ...`) and lists all tables, constraints, indexes, triggers, and table data entries (`user_settings`, `fatigue_entries`, `activity_templates`, `activity_logs`, `daily_factor_templates`, `daily_context_entries`, etc.) and exits with code `0`.
+A valid dump prints its archive header (`Archive created at ...`) and lists all tables, constraints, indexes, triggers, views (`v_unified_timeline`), and table data entries (`user_settings`, `fatigue_entries`, `activity_templates`, `activity_logs`, `daily_factor_templates`, `daily_context_entries`, `upcoming_events`) and exits with code `0`.
 
 ---
 
@@ -76,7 +76,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/restore-db.ps1 -Back
 2. **Copies the `.dump` file into the `postgres` container** via `docker compose cp`.
 3. **Runs `pg_restore --clean --if-exists --no-owner`** against `fatigue_manager` as `fatigue_app`.
 4. **Reapplies `fatigue_readonly` `SELECT` grants** across `public` tables and sequences so ad-hoc read-only SQL queries continue working immediately.
-5. **Verifies `fatigue_readonly` access and prints row counts** across all core tables.
+5. **Verifies `fatigue_readonly` access and prints row counts** across all 7 core tables (`user_settings`, `fatigue_entries`, `activity_templates`, `activity_logs`, `daily_factor_templates`, `daily_context_entries`, `upcoming_events`) and `v_unified_timeline`.
 6. **Cleans up the temporary container file and restarts `api`** (`docker compose start api`), which runs the idempotent startup migration/`views.sql` check and reconnects cleanly.
 
 After the script finishes:

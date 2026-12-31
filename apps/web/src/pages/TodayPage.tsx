@@ -37,23 +37,10 @@ import {
   getFatigueBadgeColors,
 } from '../components/activityKindMeta';
 import { ConvertEventModal } from '../components/ConvertEventModal';
+import { buildSortedDayFeed } from '../components/dayFeedSort';
 import { EditActivityModal } from '../components/EditActivityModal';
 import { EditFatigueModal } from '../components/EditFatigueModal';
 import { useToast } from '../components/ToastProvider';
-
-type FeedItem =
-  | {
-      type: 'fatigue';
-      sortKey: number;
-      createdMs: number;
-      entry: FatigueEntry;
-    }
-  | {
-      type: 'activity';
-      sortKey: number;
-      createdMs: number;
-      log: ActivityLog;
-    };
 
 function getFatigueClockTime(entry: FatigueEntry): string | null {
   return entry.occurredAt ? formatTime24h(entry.occurredAt) : null;
@@ -124,67 +111,14 @@ export function TodayPage() {
     return map;
   }, [allTemplates]);
 
-  const feedItems = useMemo<FeedItem[]>(() => {
-    const items: FeedItem[] = [];
-    for (const entry of fatigueList) {
-      items.push({
-        type: 'fatigue',
-        sortKey: entry.occurredAt ? new Date(entry.occurredAt).getTime() : Number.MAX_SAFE_INTEGER,
-        createdMs: new Date(entry.createdAt).getTime(),
-        entry,
-      });
-    }
-    for (const log of activityList) {
-      items.push({
-        type: 'activity',
-        sortKey: log.startedAt ? new Date(log.startedAt).getTime() : Number.MAX_SAFE_INTEGER,
-        createdMs: new Date(log.createdAt).getTime(),
-        log,
-      });
-    }
-    return items.sort((a, b) => {
-      if (a.sortKey !== b.sortKey) {
-        return a.sortKey - b.sortKey;
-      }
-      if (a.type === 'fatigue' && b.type === 'activity') {
-        if (b.log.startFatigueEntryId === a.entry.id) {
-          return -1;
-        }
-        if (b.log.endFatigueEntryId === a.entry.id) {
-          return 1;
-        }
-      } else if (a.type === 'activity' && b.type === 'fatigue') {
-        if (a.log.startFatigueEntryId === b.entry.id) {
-          return 1;
-        }
-        if (a.log.endFatigueEntryId === b.entry.id) {
-          return -1;
-        }
-      } else if (a.type === 'fatigue' && b.type === 'fatigue') {
-        const aStartsSame = a.entry.linkedActivities.some(
-          (ref) =>
-            ref.role === 'start' &&
-            b.entry.linkedActivities.some(
-              (other) => other.activityLogId === ref.activityLogId && other.role === 'end',
-            ),
-        );
-        if (aStartsSame) {
-          return -1;
-        }
-        const bStartsSame = b.entry.linkedActivities.some(
-          (ref) =>
-            ref.role === 'start' &&
-            a.entry.linkedActivities.some(
-              (other) => other.activityLogId === ref.activityLogId && other.role === 'end',
-            ),
-        );
-        if (bStartsSame) {
-          return 1;
-        }
-      }
-      return a.createdMs - b.createdMs;
-    });
-  }, [fatigueList, activityList]);
+  const feedItems = useMemo(
+    () =>
+      buildSortedDayFeed({
+        fatigueEntries: fatigueList,
+        activities: activityList,
+      }),
+    [fatigueList, activityList],
+  );
 
   const handleAddContext = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -744,6 +678,9 @@ export function TodayPage() {
                   );
                 }
 
+                if (item.type !== 'activity') {
+                  return null;
+                }
                 const { log } = item;
                 const kindMeta = ACTIVITY_KIND_META[log.kind];
                 const fatigueSummary = formatActivityFatigueSummary(log);

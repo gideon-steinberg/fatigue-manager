@@ -26,6 +26,7 @@ import type {
   FinishActivityLogInput,
   InProgressActivityResponse,
   StartActivityLogInput,
+  TimelineResponse,
   UpcomingEvent,
   UpcomingEventsResponse,
   UpdateActivityLogInput,
@@ -33,7 +34,9 @@ import type {
   UpdateDailyContextEntryInput,
   UpdateDailyFactorTemplateInput,
   UpdateFatigueEntryInput,
+  UpdateSettingsInput,
   UpdateUpcomingEventInput,
+  UserSettings,
 } from '@fatigue/shared';
 import { apiRequest, buildQueryString } from './client';
 
@@ -57,6 +60,8 @@ export const queryKeys = {
     ['events', params ?? {}] as const,
   pendingConversionEvents: ['events', 'pendingConversion'] as const,
   dataChecks: (params?: { from?: string; to?: string }) => ['dataChecks', params ?? {}] as const,
+  settings: ['settings'] as const,
+  timeline: (params?: { from?: string; to?: string }) => ['timeline', params ?? {}] as const,
 };
 
 // --- Fatigue Entries ---
@@ -87,6 +92,7 @@ export function useCreateFatigueEntry() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -100,6 +106,7 @@ export function useUpdateFatigueEntry() {
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -113,6 +120,7 @@ export function useDeleteFatigueEntry() {
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -225,6 +233,7 @@ export function useCreateActivityLog() {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -241,6 +250,7 @@ export function useStartActivityLog() {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -257,6 +267,7 @@ export function useFinishActivityLog() {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -270,6 +281,7 @@ export function useUpdateActivityLog() {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -283,6 +295,7 @@ export function useDeleteActivityLog() {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -384,6 +397,7 @@ export function useCreateDailyContextEntry() {
       apiRequest<DailyContextEntry>('/api/v1/daily-context', { method: 'POST', body: input }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['dailyContext'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -398,6 +412,7 @@ export function useCopyDailyContext() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['dailyContext'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -412,6 +427,7 @@ export function useUpdateDailyContextEntry() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['dailyContext'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -423,6 +439,7 @@ export function useDeleteDailyContextEntry() {
       apiRequest<void>(`/api/v1/daily-context/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['dailyContext'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -461,6 +478,7 @@ export function useCreateUpcomingEvent() {
       apiRequest<UpcomingEvent>('/api/v1/events', { method: 'POST', body: input }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['events'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -472,6 +490,7 @@ export function useUpdateUpcomingEvent() {
       apiRequest<UpcomingEvent>(`/api/v1/events/${id}`, { method: 'PATCH', body: input }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['events'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -489,6 +508,7 @@ export function useConvertUpcomingEvent() {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
       void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -499,6 +519,7 @@ export function useDeleteUpcomingEvent() {
     mutationFn: (id: string) => apiRequest<void>(`/api/v1/events/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['events'] });
+      void qc.invalidateQueries({ queryKey: ['timeline'] });
     },
   });
 }
@@ -514,6 +535,58 @@ export function useChronologyCheck(params?: { from?: string; to?: string }) {
         to: params?.to,
       });
       return apiRequest<ChronologyCheckResponse>(`/api/v1/data-checks/chronology${qs}`);
+    },
+  });
+}
+
+// --- Settings ---
+
+export function useSettings() {
+  return useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => apiRequest<UserSettings>('/api/v1/settings'),
+    retry: false,
+  });
+}
+
+export function useUpdateSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateSettingsInput) =>
+      apiRequest<UserSettings>('/api/v1/settings', { method: 'PATCH', body: input }),
+    onMutate: async (input) => {
+      await qc.cancelQueries({ queryKey: queryKeys.settings });
+      const previous = qc.getQueryData<UserSettings>(queryKeys.settings);
+      if (input.theme) {
+        qc.setQueryData<UserSettings>(queryKeys.settings, {
+          theme: input.theme,
+          updatedAt: previous?.updatedAt ?? new Date().toISOString(),
+        });
+      }
+      return { previous };
+    },
+    onError: (_err, _input, context) => {
+      if (context?.previous) {
+        qc.setQueryData(queryKeys.settings, context.previous);
+      }
+    },
+    onSuccess: (updated) => {
+      qc.setQueryData(queryKeys.settings, updated);
+    },
+  });
+}
+
+// --- Unified Timeline ---
+
+export function useTimeline(params?: { from?: string; to?: string }) {
+  return useQuery({
+    queryKey: queryKeys.timeline(params),
+    queryFn: async () => {
+      const qs = buildQueryString({
+        from: params?.from,
+        to: params?.to,
+      });
+      return apiRequest<TimelineResponse>(`/api/v1/timeline${qs}`);
     },
   });
 }

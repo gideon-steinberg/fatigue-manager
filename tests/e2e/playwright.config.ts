@@ -28,6 +28,12 @@ export default defineConfig({
         viewport: { width: 1440, height: 900 },
         timezoneId: 'Pacific/Auckland',
         locale: 'en-NZ',
+        acceptDownloads: true,
+        // Keep browser download staging on container-local /tmp rather than the
+        // Windows host bind-mounted test-results/ directory (where Chromium cancels downloads).
+        launchOptions: {
+          downloadsPath: '/tmp/playwright-downloads',
+        },
       },
     },
   ],

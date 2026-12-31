@@ -11,6 +11,9 @@ import {
   CreateDailyFactorTemplateSchema,
   CreateFatigueEntrySchema,
   CreateUpcomingEventSchema,
+  ExportCsvQuerySchema,
+  ExportDateRangeQuerySchema,
+  ExportJsonSnapshotSchema,
   FinishActivityLogSchema,
   HealthResponseSchema,
   IsoDateSchema,
@@ -19,6 +22,7 @@ import {
   LocalTime24hSchema,
   NewActivityCheckInInputSchema,
   StartActivityLogSchema,
+  TimelineQuerySchema,
   UpdateActivityLogSchema,
   UpdateFatigueEntrySchema,
   UpdateSettingsSchema,
@@ -415,5 +419,53 @@ describe('Shared Zod schemas', () => {
         endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
       }).success,
     ).toBe(false);
+  });
+
+  it('validates Phase 3 timeline and one-way export schemas', () => {
+    // TimelineQuerySchema
+    expect(TimelineQuerySchema.safeParse({}).success).toBe(true);
+    expect(TimelineQuerySchema.safeParse({ from: '2026-12-28', to: '2027-01-03' }).success).toBe(
+      true,
+    );
+    expect(TimelineQuerySchema.safeParse({ from: '2027-01-03', to: '2026-12-28' }).success).toBe(
+      false,
+    );
+
+    // ExportDateRangeQuerySchema & ExportCsvQuerySchema
+    expect(ExportDateRangeQuerySchema.safeParse({}).success).toBe(true);
+    expect(
+      ExportDateRangeQuerySchema.safeParse({ from: '2027-01-05', to: '2027-01-01' }).success,
+    ).toBe(false);
+
+    expect(ExportCsvQuerySchema.safeParse({ dataset: 'fatigue_entries' }).success).toBe(true);
+    expect(ExportCsvQuerySchema.safeParse({ dataset: 'activity_logs' }).success).toBe(true);
+    expect(ExportCsvQuerySchema.safeParse({ dataset: 'daily_context_entries' }).success).toBe(true);
+    expect(ExportCsvQuerySchema.safeParse({ dataset: 'upcoming_events' }).success).toBe(true);
+    expect(ExportCsvQuerySchema.safeParse({ dataset: 'daily_summary' }).success).toBe(false);
+    expect(
+      ExportCsvQuerySchema.safeParse({
+        dataset: 'fatigue_entries',
+        from: '2027-01-05',
+        to: '2027-01-01',
+      }).success,
+    ).toBe(false);
+
+    // ExportJsonSnapshotSchema
+    expect(
+      ExportJsonSnapshotSchema.safeParse({
+        schemaVersion: 1,
+        exportedAt: '2027-01-01T00:00:00.000Z',
+        timezone: 'Pacific/Auckland',
+        locale: 'en-NZ',
+        dateRange: { from: null, to: null },
+        settings: { theme: 'light', updatedAt: '2027-01-01T00:00:00.000Z' },
+        activityTemplates: [],
+        dailyFactorTemplates: [],
+        fatigueEntries: [],
+        activityLogs: [],
+        dailyContextEntries: [],
+        upcomingEvents: [],
+      }).success,
+    ).toBe(true);
   });
 });

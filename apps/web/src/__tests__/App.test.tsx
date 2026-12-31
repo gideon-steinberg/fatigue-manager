@@ -120,4 +120,36 @@ describe('Phase 1.5 Web Application', () => {
     expect(screen.getByTestId('upcoming-events-tab')).toBeInTheDocument();
     expect(screen.getByTestId('library-tab-events')).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('renders Timeline Day / 7-Day Week switcher and navigation controls on /timeline', () => {
+    renderAt('/timeline');
+    expect(screen.getByRole('heading', { name: 'Timeline' })).toBeInTheDocument();
+    const weekBtn = screen.getByTestId('timeline-mode-week');
+    const dayBtn = screen.getByTestId('timeline-mode-day');
+    expect(weekBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(dayBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(dayBtn);
+    expect(dayBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(weekBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('timeline-prev')).toBeInTheDocument();
+    expect(screen.getByTestId('timeline-today')).toBeInTheDocument();
+    expect(screen.getByTestId('timeline-next')).toBeInTheDocument();
+    expect(screen.getByTestId('timeline-date-picker')).toBeInTheDocument();
+  });
+
+  it('renders Appearance, One-Way Export, Backup/AI Reference, and Runtime cards on /settings', () => {
+    renderAt('/settings');
+    expect(screen.getByRole('heading', { name: 'Settings & Data' })).toBeInTheDocument();
+    expect(screen.getByTestId('theme-option-light')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('theme-option-dark')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('settings-export-notice')).toHaveTextContent(/one-way export only/i);
+    expect(screen.getByTestId('export-json-btn')).toBeEnabled();
+    expect(screen.getByTestId('export-csv-fatigue_entries')).toBeEnabled();
+    expect(screen.getByTestId('export-csv-activity_logs')).toBeEnabled();
+    expect(screen.getByTestId('export-csv-daily_context_entries')).toBeEnabled();
+    expect(screen.getByTestId('export-csv-upcoming_events')).toBeEnabled();
+    expect(screen.getByTestId('settings-timezone')).toHaveTextContent('Pacific/Auckland');
+    expect(screen.getByTestId('settings-locale')).toHaveTextContent('en-NZ');
+  });
 });

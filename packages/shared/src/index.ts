@@ -8,3 +8,5 @@ export * from './schemas/activity.js';
 export * from './schemas/dailyContext.js';
 export * from './schemas/dataChecks.js';
 export * from './schemas/event.js';
+export * from './schemas/timeline.js';
+export * from './schemas/export.js';

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Theme } from '@fatigue/shared';
+import { useSettings, useUpdateSettings } from './api/hooks';
 import { Layout } from './components/Layout';
 import { ToastProvider } from './components/ToastProvider';
 import { LogPage } from './pages/LogPage';
@@ -21,14 +22,20 @@ const queryClient = new QueryClient({
 });
 
 export function AppRoutes() {
-  const [theme, setTheme] = useState<Theme>('light');
+  const settingsQuery = useSettings();
+  const updateSettings = useUpdateSettings();
+  const [fallbackTheme, setFallbackTheme] = useState<Theme>('light');
+
+  const theme: Theme = settingsQuery.data?.theme ?? fallbackTheme;
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
   const toggleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+    const nextTheme: Theme = theme === 'light' ? 'dark' : 'light';
+    setFallbackTheme(nextTheme);
+    updateSettings.mutate({ theme: nextTheme });
   };
 
   return (

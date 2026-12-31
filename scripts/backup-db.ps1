@@ -1,5 +1,6 @@
 param(
-    [string]$OutputDir = "backups"
+    [string]$OutputDir = "backups",
+    [string]$ComposeProject = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,6 +25,11 @@ function Get-EnvConfig {
 }
 
 $cfg = Get-EnvConfig
+$composeArgs = @("compose")
+if ($ComposeProject) {
+    $composeArgs += @("-p", $ComposeProject)
+}
+
 $nzTz = [System.TimeZoneInfo]::FindSystemTimeZoneById("New Zealand Standard Time")
 $nzNow = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTime]::UtcNow, $nzTz)
 $timestamp = $nzNow.ToString("yyyyMMdd-HHmmss")
@@ -39,18 +45,18 @@ if (-not (Test-Path $OutputDir)) {
 Write-Host "Creating PostgreSQL custom-format backup inside container: $fileName"
 
 try {
-    docker compose exec -T postgres pg_dump -U $cfg.POSTGRES_USER -d $cfg.POSTGRES_DB -Fc -f $containerTmp
+    & docker @composeArgs exec -T postgres pg_dump -U $cfg.POSTGRES_USER -d $cfg.POSTGRES_DB -Fc -f $containerTmp
     if ($LASTEXITCODE -ne 0) {
         throw "pg_dump failed with exit code $LASTEXITCODE"
     }
 
-    docker compose cp "postgres:$containerTmp" "$hostPath"
+    & docker @composeArgs cp "postgres:$containerTmp" "$hostPath"
     if ($LASTEXITCODE -ne 0) {
         throw "docker compose cp failed with exit code $LASTEXITCODE"
     }
 }
 finally {
-    docker compose exec -T postgres rm -f $containerTmp | Out-Null
+    & docker @composeArgs exec -T postgres rm -f $containerTmp | Out-Null
 }
 
 $item = Get-Item $hostPath -ErrorAction Stop

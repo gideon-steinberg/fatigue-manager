@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$BackupFile
+    [string]$BackupFile,
+    [string]$ComposeProject = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,31 +31,36 @@ function Get-EnvConfig {
 }
 
 $cfg = Get-EnvConfig
+$composeArgs = @("compose")
+if ($ComposeProject) {
+    $composeArgs += @("-p", $ComposeProject)
+}
+
 $containerTmp = "/tmp/fatigue_restore.dump"
 $resolvedBackup = (Resolve-Path $BackupFile).Path
 
 Write-Host "Stopping API container prior to restore..."
-docker compose stop api
+& docker @composeArgs stop api
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to stop api container"
 }
 
 try {
     Write-Host "Copying backup into postgres container..."
-    docker compose cp "$resolvedBackup" "postgres:$containerTmp"
+    & docker @composeArgs cp "$resolvedBackup" "postgres:$containerTmp"
     if ($LASTEXITCODE -ne 0) {
         throw "docker compose cp failed with exit code $LASTEXITCODE"
     }
 
     Write-Host "Running pg_restore --clean --if-exists --no-owner..."
-    docker compose exec -T postgres pg_restore --clean --if-exists --no-owner -U $cfg.POSTGRES_USER -d $cfg.POSTGRES_DB $containerTmp
+    & docker @composeArgs exec -T postgres pg_restore --clean --if-exists --no-owner -U $cfg.POSTGRES_USER -d $cfg.POSTGRES_DB $containerTmp
     if ($LASTEXITCODE -ne 0) {
         throw "pg_restore failed with exit code $LASTEXITCODE"
     }
 
     Write-Host "Reapplying fatigue_readonly SELECT grants..."
     $grantSql = "GRANT USAGE ON SCHEMA public TO $($cfg.POSTGRES_READONLY_USER); GRANT SELECT ON ALL TABLES IN SCHEMA public TO $($cfg.POSTGRES_READONLY_USER); GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO $($cfg.POSTGRES_READONLY_USER);"
-    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $cfg.POSTGRES_USER -d $cfg.POSTGRES_DB -c $grantSql
+    & docker @composeArgs exec -T postgres psql -v ON_ERROR_STOP=1 -U $cfg.POSTGRES_USER -d $cfg.POSTGRES_DB -c $grantSql
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to reapply readonly grants"
     }
@@ -66,17 +72,19 @@ UNION ALL SELECT 'fatigue_entries', count(*) FROM fatigue_entries
 UNION ALL SELECT 'activity_templates', count(*) FROM activity_templates
 UNION ALL SELECT 'activity_logs', count(*) FROM activity_logs
 UNION ALL SELECT 'daily_factor_templates', count(*) FROM daily_factor_templates
-UNION ALL SELECT 'daily_context_entries', count(*) FROM daily_context_entries;
+UNION ALL SELECT 'daily_context_entries', count(*) FROM daily_context_entries
+UNION ALL SELECT 'upcoming_events', count(*) FROM upcoming_events
+UNION ALL SELECT 'v_unified_timeline', count(*) FROM v_unified_timeline;
 "@
-    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U $cfg.POSTGRES_READONLY_USER -d $cfg.POSTGRES_DB -c $verifySql
+    & docker @composeArgs exec -T postgres psql -v ON_ERROR_STOP=1 -U $cfg.POSTGRES_READONLY_USER -d $cfg.POSTGRES_DB -c $verifySql
     if ($LASTEXITCODE -ne 0) {
         throw "Readonly verification query failed"
     }
 }
 finally {
-    docker compose exec -T postgres rm -f $containerTmp | Out-Null
+    & docker @composeArgs exec -T postgres rm -f $containerTmp | Out-Null
     Write-Host "Starting API container..."
-    docker compose start api | Out-Null
+    & docker @composeArgs start api | Out-Null
 }
 
 Write-Host "Database restore complete."

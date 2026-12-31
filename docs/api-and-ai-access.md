@@ -1,6 +1,6 @@
 # Fatigue Manager — API Contract & AI Accessibility
 
-> **Status:** Updated Architecture Baseline (Phase 2 Complete — Strictly Single-Day Upcoming Events & Transactional Post-Event Conversion Implemented; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
+> **Status:** Updated Architecture Baseline (Phase 3 Complete — MVP Complete; `/api/v1/settings`, `/api/v1/timeline`, `/api/v1/export/json`, `/api/v1/export/csv`, and `v_unified_timeline` Implemented & Verified; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **API Style:** RESTful JSON over HTTP (`/api/v1`) with OpenAPI 3.1 auto-generation  
 > **AI Access:** 3-layer design tailored for ad-hoc analysis in Google Antigravity
 

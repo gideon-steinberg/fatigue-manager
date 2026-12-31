@@ -1,6 +1,6 @@
 # Fatigue Manager — UI & User Flows
 
-> **Status:** Updated Architecture Baseline (Phase 2 Complete — Upcoming Events Tab, Today Coming Up Panel & Gentle Post-Event Conversion Implemented; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
+> **Status:** Updated Architecture Baseline (Phase 3 Complete — MVP Complete; Unified Timeline & Settings/Export Implemented with Persisted Theme; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **Target Browser:** Desktop Google Chrome only (`localhost`, per NFR-4)  
 > **Timezone & Locale:** `Pacific/Auckland` (NZST/NZDT, DST-aware) · `en-NZ` (per NFR-12)  
 > **UX North Star:** Low cognitive load, calm light-mode ergonomics, rapid logging on high-fatigue days.
