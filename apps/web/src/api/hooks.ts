@@ -7,6 +7,7 @@ import type {
   ActivityTemplate,
   ActivityTemplatesResponse,
   ChronologyCheckResponse,
+  ConvertUpcomingEventInput,
   CopyDailyContextInput,
   CopyDailyContextResponse,
   CreateActivityLogInput,
@@ -14,20 +15,25 @@ import type {
   CreateDailyContextEntryInput,
   CreateDailyFactorTemplateInput,
   CreateFatigueEntryInput,
+  CreateUpcomingEventInput,
   DailyContextEntriesResponse,
   DailyContextEntry,
   DailyFactorTemplate,
   DailyFactorTemplatesResponse,
+  EventStatus,
   FatigueEntriesResponse,
   FatigueEntry,
   FinishActivityLogInput,
   InProgressActivityResponse,
   StartActivityLogInput,
+  UpcomingEvent,
+  UpcomingEventsResponse,
   UpdateActivityLogInput,
   UpdateActivityTemplateInput,
   UpdateDailyContextEntryInput,
   UpdateDailyFactorTemplateInput,
   UpdateFatigueEntryInput,
+  UpdateUpcomingEventInput,
 } from '@fatigue/shared';
 import { apiRequest, buildQueryString } from './client';
 
@@ -47,6 +53,9 @@ export const queryKeys = {
     ['dailyFactorTemplates', params ?? {}] as const,
   dailyContext: (params?: { from?: string; to?: string; factorTemplateId?: string }) =>
     ['dailyContext', params ?? {}] as const,
+  events: (params?: { status?: EventStatus; from?: string; to?: string }) =>
+    ['events', params ?? {}] as const,
+  pendingConversionEvents: ['events', 'pendingConversion'] as const,
   dataChecks: (params?: { from?: string; to?: string }) => ['dataChecks', params ?? {}] as const,
 };
 
@@ -414,6 +423,82 @@ export function useDeleteDailyContextEntry() {
       apiRequest<void>(`/api/v1/daily-context/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['dailyContext'] });
+    },
+  });
+}
+
+// --- Upcoming Events ---
+
+export function useUpcomingEvents(params?: { status?: EventStatus; from?: string; to?: string }) {
+  return useQuery({
+    queryKey: queryKeys.events(params),
+    queryFn: async () => {
+      const qs = buildQueryString({
+        status: params?.status,
+        from: params?.from,
+        to: params?.to,
+      });
+      const res = await apiRequest<UpcomingEventsResponse>(`/api/v1/events${qs}`);
+      return res.items;
+    },
+  });
+}
+
+export function usePendingConversionEvents() {
+  return useQuery({
+    queryKey: queryKeys.pendingConversionEvents,
+    queryFn: async () => {
+      const res = await apiRequest<UpcomingEventsResponse>('/api/v1/events/pending-conversion');
+      return res.items;
+    },
+  });
+}
+
+export function useCreateUpcomingEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateUpcomingEventInput) =>
+      apiRequest<UpcomingEvent>('/api/v1/events', { method: 'POST', body: input }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['events'] });
+    },
+  });
+}
+
+export function useUpdateUpcomingEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateUpcomingEventInput }) =>
+      apiRequest<UpcomingEvent>(`/api/v1/events/${id}`, { method: 'PATCH', body: input }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['events'] });
+    },
+  });
+}
+
+export function useConvertUpcomingEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: ConvertUpcomingEventInput }) =>
+      apiRequest<ActivityLogMutationResponse>(`/api/v1/events/${id}/convert`, {
+        method: 'POST',
+        body: input,
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['events'] });
+      void qc.invalidateQueries({ queryKey: ['activityLogs'] });
+      void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
+      void qc.invalidateQueries({ queryKey: ['dataChecks'] });
+    },
+  });
+}
+
+export function useDeleteUpcomingEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiRequest<void>(`/api/v1/events/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['events'] });
     },
   });
 }

@@ -23,6 +23,12 @@ export const IsoDateSchema = z
   .regex(ISO_DATE_RE, 'Expected YYYY-MM-DD calendar date')
   .refine(isValidCalendarDate, 'Date must be a valid calendar date');
 
+const LOCAL_TIME_24H_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export const LocalTime24hSchema = z
+  .string()
+  .regex(LOCAL_TIME_24H_RE, 'Expected 24-hour local time (HH:mm)');
+
 export const IsoDateTimeSchema = z.iso.datetime({ offset: true });
 
 export const UuidSchema = z.uuid();

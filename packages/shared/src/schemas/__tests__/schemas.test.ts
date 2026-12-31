@@ -4,21 +4,25 @@ import {
   ApiErrorEnvelopeSchema,
   CHRONOLOGY_ISSUE_CODE_VALUES,
   ChronologyCheckQuerySchema,
+  ConvertUpcomingEventSchema,
   CreateActivityLogSchema,
   CreateActivityTemplateSchema,
   CreateDailyContextEntrySchema,
   CreateDailyFactorTemplateSchema,
   CreateFatigueEntrySchema,
+  CreateUpcomingEventSchema,
   FinishActivityLogSchema,
   HealthResponseSchema,
   IsoDateSchema,
   ListActivityLogsQuerySchema,
   ListFatigueEntriesQuerySchema,
+  LocalTime24hSchema,
   NewActivityCheckInInputSchema,
   StartActivityLogSchema,
   UpdateActivityLogSchema,
   UpdateFatigueEntrySchema,
   UpdateSettingsSchema,
+  UpdateUpcomingEventSchema,
   UserSettingsSchema,
   nzDateAndTimeToIso,
 } from '../../index.js';
@@ -339,5 +343,77 @@ describe('Shared Zod schemas', () => {
     expect(CreateDailyFactorTemplateSchema.safeParse({ name: '  ' }).success).toBe(false);
     expect(CreateDailyContextEntrySchema.safeParse({ label: 'Head cold' }).success).toBe(true);
     expect(CreateDailyContextEntrySchema.safeParse({}).success).toBe(false);
+  });
+
+  it('validates Phase 2 strictly single-day upcoming event and conversion schemas', () => {
+    // 24-hour local time validation
+    expect(LocalTime24hSchema.safeParse('00:00').success).toBe(true);
+    expect(LocalTime24hSchema.safeParse('09:30').success).toBe(true);
+    expect(LocalTime24hSchema.safeParse('23:59').success).toBe(true);
+    expect(LocalTime24hSchema.safeParse('24:00').success).toBe(false);
+    expect(LocalTime24hSchema.safeParse('9:30').success).toBe(false);
+    expect(LocalTime24hSchema.safeParse('12:60').success).toBe(false);
+
+    // Strictly single-day CreateUpcomingEventSchema (no endDate, no expectedImpact)
+    expect('endDate' in CreateUpcomingEventSchema.shape).toBe(false);
+    expect('expectedImpact' in CreateUpcomingEventSchema.shape).toBe(false);
+    expect(
+      CreateUpcomingEventSchema.safeParse({
+        title: 'Dentist appointment',
+        eventDate: '2027-01-05',
+        startTime: '10:30',
+        kind: 'draining',
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateUpcomingEventSchema.safeParse({
+        title: '  ',
+        eventDate: '2027-01-05',
+      }).success,
+    ).toBe(false);
+
+    // UpdateUpcomingEventSchema forbids setting status directly to 'converted'
+    expect(UpdateUpcomingEventSchema.safeParse({ status: 'cancelled' }).success).toBe(true);
+    expect(UpdateUpcomingEventSchema.safeParse({ status: 'completed_without_log' }).success).toBe(
+      true,
+    );
+    expect(UpdateUpcomingEventSchema.safeParse({ status: 'converted' }).success).toBe(false);
+
+    // ConvertUpcomingEventSchema requires endFatigueCheckIn, omits manual durationMinutes, and validates times/check-ins
+    expect('durationMinutes' in ConvertUpcomingEventSchema.shape).toBe(false);
+    expect(ConvertUpcomingEventSchema.safeParse({}).success).toBe(false);
+    expect(
+      ConvertUpcomingEventSchema.safeParse({
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
+      }).success,
+    ).toBe(true);
+    expect(
+      ConvertUpcomingEventSchema.safeParse({
+        startFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
+        endFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      ConvertUpcomingEventSchema.safeParse({
+        activityDate: '2026-12-30',
+        startedAt: nzDateAndTimeToIso('2026-12-30', '23:30'),
+        endedAt: nzDateAndTimeToIso('2026-12-31', '00:15'),
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7 },
+      }).success,
+    ).toBe(false);
+    expect(
+      ConvertUpcomingEventSchema.safeParse({
+        startedAt: null,
+        timesAreEstimated: true,
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
+      }).success,
+    ).toBe(false);
+    expect(
+      ConvertUpcomingEventSchema.safeParse({
+        startedAt: null,
+        endedAt: nzDateAndTimeToIso('2026-12-30', '14:00'),
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
+      }).success,
+    ).toBe(false);
   });
 });

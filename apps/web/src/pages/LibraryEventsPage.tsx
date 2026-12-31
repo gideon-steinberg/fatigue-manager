@@ -1,11 +1,24 @@
-import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ActivityLibraryTab } from '../components/ActivityLibraryTab';
 import { DailyFactorsTab } from '../components/DailyFactorsTab';
+import { UpcomingEventsTab } from '../components/UpcomingEventsTab';
 
 type LibraryTab = 'activities' | 'factors' | 'events';
 
+function parseLibraryTab(param: string | null): LibraryTab {
+  if (param === 'factors' || param === 'events') {
+    return param;
+  }
+  return 'activities';
+}
+
 export function LibraryEventsPage() {
-  const [activeTab, setActiveTab] = useState<LibraryTab>('activities');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseLibraryTab(searchParams.get('tab'));
+
+  const handleSelectTab = (tab: LibraryTab) => {
+    setSearchParams(tab === 'activities' ? {} : { tab }, { replace: true });
+  };
 
   return (
     <section aria-labelledby="library-heading" className="space-y-6">
@@ -39,7 +52,7 @@ export function LibraryEventsPage() {
               role="tab"
               aria-selected={isSelected}
               data-testid={`library-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSelectTab(tab.id)}
               className="border-b-2 px-4 py-2.5 text-sm font-medium transition-colors"
               style={{
                 borderColor: isSelected ? 'var(--accent-primary)' : 'transparent',
@@ -54,18 +67,7 @@ export function LibraryEventsPage() {
 
       {activeTab === 'activities' && <ActivityLibraryTab />}
       {activeTab === 'factors' && <DailyFactorsTab />}
-      {activeTab === 'events' && (
-        <div
-          className="rounded-xl border p-6 text-sm"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          Strictly single-day upcoming events and post-event conversion arrive in Phase 2.
-        </div>
-      )}
+      {activeTab === 'events' && <UpcomingEventsTab />}
     </section>
   );
 }

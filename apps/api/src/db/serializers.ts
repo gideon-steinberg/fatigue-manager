@@ -5,9 +5,11 @@ import type {
   ActivityTemplate,
   DailyContextEntry,
   DailyFactorTemplate,
+  EventStatus,
   FatigueEntry,
   LinkedActivityRef,
   LinkedFatigueSummary,
+  UpcomingEvent,
 } from '@fatigue/shared';
 import type {
   ActivityLogRow,
@@ -15,6 +17,7 @@ import type {
   DailyContextEntryRow,
   DailyFactorTemplateRow,
   FatigueEntryRow,
+  UpcomingEventRow,
 } from './schema.js';
 
 export function serializeLinkedFatigueSummary(row: FatigueEntryRow): LinkedFatigueSummary {
@@ -98,6 +101,28 @@ export function serializeDailyFactorTemplate(row: DailyFactorTemplateRow): Daily
     category: row.category,
     notes: row.notes,
     archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function normalizePgTimeToHHmm(value: string | null): string | null {
+  if (!value) {
+    return null;
+  }
+  return value.slice(0, 5);
+}
+
+export function serializeUpcomingEvent(row: UpcomingEventRow): UpcomingEvent {
+  return {
+    id: row.id,
+    title: row.title,
+    eventDate: row.eventDate,
+    startTime: normalizePgTimeToHHmm(row.startTime),
+    kind: row.kind as ActivityKind,
+    activityTemplateId: row.activityTemplateId,
+    status: row.status as EventStatus,
+    notes: row.notes,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

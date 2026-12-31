@@ -1,7 +1,7 @@
 # Fatigue Manager — Project Scaffolding Blueprint & Roadmap
 
-> **Status:** Phase 1.6 Complete — **Phase 2** (Strictly Single-Day Upcoming Events & Post-Event Conversion) Next  
-> **Purpose:** Living blueprint for the implemented Phases 0–1.6 foundation ([ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md)) and Phases 2–7 incremental roadmap in Google Antigravity. See [Phase 1.6 Completion Report](completion-reports/phase-1.6-completion-report.md) for verified Phase 1.6 deliverables.
+> **Status:** Phase 2 Complete — **Phase 3** (Unified Timeline, Settings, One-Way JSON/CSV Export, Backup Verification & AI Read-Only Access) Next  
+> **Purpose:** Living blueprint for the implemented Phases 0–2 foundation ([ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md)) and Phases 3–7 incremental roadmap in Google Antigravity. See [Phase 2 Completion Report](completion-reports/phase-2-completion-report.md) for verified Phase 2 deliverables.
 
 ---
 
@@ -223,7 +223,8 @@ Each phase is scoped to be cleanly implementable and testable in focused Antigra
   - **Automated Verification:** Update unit/integration tests and `03-activities-and-library.spec.ts` for auto-calculated duration, single-day validation, and `times_are_estimated`; add Playwright spec `05-data-check.spec.ts`.
 - **Exit Criteria:** No activity form exposes or requires manual duration entry; start/end times on `activity_date` automatically calculate duration everywhere and reject midnight crossings; `"Times are an estimate"` saves, displays calmly, and persists across reloads; `/data-check` reliably surfaces out-of-order linked check-ins and overlapping activities and lets the user edit and clear them in place; full `pnpm test:e2e` suite (`01`–`05`) passes.
 
-### Phase 2 (MVP): Strictly Single-Day Upcoming Events & Post-Event Conversion
+### Phase 2 (MVP): Strictly Single-Day Upcoming Events & Post-Event Conversion — ✅ Completed (2027-01-01)
+> See [Phase 2 Completion Report](completion-reports/phase-2-completion-report.md) for full verification evidence and engineering notes.
 - **Deliverables:** Full schema & API for strictly single-day `upcoming_events` (`event_date`, expected outcome `kind` [`draining | restorative | neutral`], optional `start_time` & `activity_template_id`, no `end_date` and no `expected_impact`) + transactional `POST /api/v1/events/:id/convert` (accepting optional `startFatigueCheckIn`, mandatory `endFatigueCheckIn`, optional same-day `startedAt`/`endedAt` with automatic duration calculation and `timesAreEstimated`, and no manual duration entry). Build **Upcoming Events** tab, **Today** (`/today`) "Coming Up" preview, and gentle post-event conversion banner/modal triggered strictly after `event_date < today` (confirming expected outcome `kind` and recording/attaching start & end fatigue check-ins — never shown on `/`). Add Playwright spec `06-events-and-conversion.spec.ts`.
 - **Exit Criteria:** Events scheduled for *today* do not prematurely prompt conversion; strictly past single-day events prompt cleanly for conversion on `/today` and `/library` (while `/` stays logging-only); converting atomically logs a completed activity with its linked fatigue check-in(s) (and auto-calculated duration + optional `timesAreEstimated` when times are supplied) and prevents duplicate conversion; full `pnpm test:e2e` suite (`01`–`06`) passes.
 

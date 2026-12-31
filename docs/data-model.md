@@ -1,6 +1,6 @@
 # Fatigue Manager — Data Model & PostgreSQL Schema
 
-> **Status:** Updated Architecture Baseline (Phase 1.6 Complete — Migration `0004` `times_are_estimated` & Chronology Checks Implemented; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
+> **Status:** Updated Architecture Baseline (Phase 2 Complete — Migration `0007` Strictly Single-Day `upcoming_events` & `fk_activity_logs_source_event` Implemented; see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **Database:** PostgreSQL 18 (managed via Drizzle ORM + SQL migrations)
 
 ---

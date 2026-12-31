@@ -8,6 +8,7 @@ import {
   pgTable,
   smallint,
   text,
+  time,
   timestamp,
   uniqueIndex,
   uuid,
@@ -80,6 +81,33 @@ export const activityTemplates = pgTable(
   ],
 );
 
+export const upcomingEvents = pgTable(
+  'upcoming_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    title: text('title').notNull(),
+    eventDate: date('event_date', { mode: 'string' }).notNull(),
+    startTime: time('start_time'),
+    kind: text('kind').notNull().default('draining'),
+    activityTemplateId: uuid('activity_template_id').references(() => activityTemplates.id, {
+      onDelete: 'set null',
+    }),
+    status: text('status').notNull().default('upcoming'),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check('chk_upcoming_events_title_nonempty', sql`length(trim(${table.title})) > 0`),
+    check('chk_upcoming_events_kind', sql`${table.kind} IN ('draining', 'restorative', 'neutral')`),
+    check(
+      'chk_upcoming_events_status',
+      sql`${table.status} IN ('upcoming', 'converted', 'completed_without_log', 'cancelled')`,
+    ),
+    index('idx_upcoming_events_status_date').on(table.status, sql`${table.eventDate} ASC`),
+  ],
+);
+
 export const activityLogs = pgTable(
   'activity_logs',
   {
@@ -103,7 +131,9 @@ export const activityLogs = pgTable(
     }),
     durationMinutes: integer('duration_minutes'),
     notes: text('notes'),
-    sourceEventId: uuid('source_event_id'),
+    sourceEventId: uuid('source_event_id').references(() => upcomingEvents.id, {
+      onDelete: 'set null',
+    }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -200,6 +230,7 @@ export type UserSettingsRow = typeof userSettings.$inferSelect;
 export type FatigueEntryRow = typeof fatigueEntries.$inferSelect;
 export type NewFatigueEntryRow = typeof fatigueEntries.$inferInsert;
 export type ActivityTemplateRow = typeof activityTemplates.$inferSelect;
+export type UpcomingEventRow = typeof upcomingEvents.$inferSelect;
 export type ActivityLogRow = typeof activityLogs.$inferSelect;
 export type DailyFactorTemplateRow = typeof dailyFactorTemplates.$inferSelect;
 export type DailyContextEntryRow = typeof dailyContextEntries.$inferSelect;

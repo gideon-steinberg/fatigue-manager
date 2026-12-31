@@ -18,6 +18,8 @@
   --accent-neutral-soft: #eef2f6;
   --accent-context: #665f8e;
   --accent-context-soft: #f0eef7;
+  --accent-event: #4b5d8c;
+  --accent-event-soft: #edf0f8;
   --accent-error: #a8485b;
   --accent-error-soft: #faedf0;
   --fatigue-low: #3f7d6b;
@@ -46,6 +48,8 @@
   --accent-neutral-soft: #252f3c;
   --accent-context: #a69fd1;
   --accent-context-soft: #292638;
+  --accent-event: #8fa3d6;
+  --accent-event-soft: #232a3d;
   --accent-error: #e28698;
   --accent-error-soft: #3a222a;
   --fatigue-low: #6eb39d;

@@ -1,7 +1,7 @@
 # Fatigue Manager — Requirements Specification
 
-> **Status:** Updated Baseline (Phase 1.6 Complete; Roadmap Ready for Phases 2–7 — see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
-> **Implementation Progress:** Phases 0–1.6 Complete ([Phase 1.6 Completion Report](completion-reports/phase-1.6-completion-report.md)); **Phase 2** (Strictly Single-Day Upcoming Events & Post-Event Conversion) next, followed by **Phases 3–7**.
+> **Status:** Updated Baseline (Phase 2 Complete; Roadmap Ready for Phases 3–7 — see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
+> **Implementation Progress:** Phases 0–2 Complete ([Phase 2 Completion Report](completion-reports/phase-2-completion-report.md)); **Phase 3** (Unified Timeline, Settings, One-Way JSON/CSV Export & Backup Verification) next, followed by **Phases 4–7**.
 
 ---
 

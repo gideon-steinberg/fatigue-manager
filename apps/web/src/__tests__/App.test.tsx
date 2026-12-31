@@ -98,14 +98,26 @@ describe('Phase 1.5 Web Application', () => {
     );
   });
 
-  it('switches between Activity Library and Daily Factors tabs on /library', () => {
+  it('switches between Activity Library, Daily Factors, and Upcoming Events tabs on /library', () => {
     renderAt('/library');
 
     expect(screen.getByTestId('activity-library-tab')).toBeInTheDocument();
     expect(screen.queryByTestId('daily-factors-tab')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('upcoming-events-tab')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('library-tab-factors'));
     expect(screen.getByTestId('daily-factors-tab')).toBeInTheDocument();
     expect(screen.queryByTestId('activity-library-tab')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('library-tab-events'));
+    expect(screen.getByTestId('upcoming-events-tab')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/end date/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/expected impact/i)).not.toBeInTheDocument();
+  });
+
+  it('opens Upcoming Events tab directly via /library?tab=events', () => {
+    renderAt('/library?tab=events');
+    expect(screen.getByTestId('upcoming-events-tab')).toBeInTheDocument();
+    expect(screen.getByTestId('library-tab-events')).toHaveAttribute('aria-selected', 'true');
   });
 });
