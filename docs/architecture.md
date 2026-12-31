@@ -10,7 +10,7 @@
 Fatigue Manager uses a clean, three-container local architecture orchestrated by Docker Compose:
 
 1. **Web UI (`web`)** — A React + TypeScript single-page application (built with Vite) served by Nginx on `http://127.0.0.1:8080`. Nginx also reverse-proxies `/api/*` requests to the API container so the browser interacts with a single origin with zero CORS complexity.
-2. **Backend API (`api`)** — A Fastify + TypeScript REST API providing strict schema validation (Zod), auto-generated OpenAPI 3.1 documentation, analytics endpoints, CSV/JSON export, and database access via Drizzle ORM.
+2. **Backend API (`api`)** — A Fastify + TypeScript REST API providing strict schema validation (Zod), auto-generated OpenAPI 3.1 documentation, chronological data checks, CSV/JSON/printable A4 PDF exports, analytics endpoints (Phase 5), and database access via Drizzle ORM.
 3. **Database (`postgres`)** — PostgreSQL 18 storing all personal logs on a persistent named Docker volume, exposing a dedicated read-only SQL role (`fatigue_readonly`) and analytical views for both the API and ad-hoc Google Antigravity queries.
 
 ### Container & Interaction Diagram
@@ -51,7 +51,7 @@ flowchart TB
 | **Frontend** | React + Vite + React Router | Fast builds, predictable client-side architecture, no SSR/caching complexity. |
 | **Frontend State & Fetching** | TanStack Query | Declarative server-state caching, optimistic updates for snappy check-ins, clean invalidation across timeline/charts. |
 | **Styling & Charts** | Tailwind CSS + Recharts | Utility styling makes calm light/dark themes easy to maintain; Recharts handles multi-series fatigue & lag charts cleanly in React. |
-| **Backend API** | Fastify + `fastify-type-provider-zod` | Native TypeScript ergonomics, automatic runtime validation, and automatic OpenAPI 3.1 generation (`@fastify/swagger`). |
+| **Backend API** | Fastify + `fastify-type-provider-zod` + pure-JS PDF generator (e.g., `pdfkit` in Phase 4) | Native TypeScript ergonomics, automatic runtime validation, automatic OpenAPI 3.1 generation (`@fastify/swagger`), and server-side multi-week A4 PDF generation without adding headless Chromium to the `api` container. |
 | **Validation & Contracts** | Zod (in `packages/shared`) | Shared request/response schemas and domain enums used by both API validation and UI forms. |
 | **Database & ORM** | PostgreSQL + Drizzle ORM | Relational integrity, window functions for rolling baselines & lag analysis, SQL-first TypeScript schema, clean SQL migrations without native binary engine issues in Docker. |
 | **Testing** | Vitest + Fastify `.inject()` + Testing Library + **Playwright (Dockerized Chromium)** | Fast unit/API verification plus containerized Playwright E2E tests against an isolated ephemeral Docker stack so Antigravity can validate real full-stack browser behavior without touching personal data. |
@@ -90,28 +90,33 @@ flowchart LR
 1. On `/`, user picks a library template or enters an ad-hoc activity + expected outcome (`draining | restorative | neutral`), optionally records a new starting fatigue check-in (`1–10`) or attaches an existing check-in, and clicks **Start Activity**.
 2. `web` sends `POST /api/v1/activity-logs/start`; `api` runs a transaction that creates any inline `fatigue_entries` row and inserts a row into `activity_logs` with `status = 'in_progress'`, exact `started_at`, optional `start_fatigue_entry_id`, and `end_fatigue_entry_id = NULL` (PostgreSQL's partial unique index guarantees at most one active `in_progress` row at a time, returning `409 Conflict` if one already exists).
 3. The default **Log** screen renders a calm in-progress card showing only the start time (e.g., `Started 14:20`, plus starting fatigue if recorded; no ticking timer).
-4. Later, user clicks **Finish Activity**, adjusts `started_at`/`ended_at` if needed (with `ended_at` defaulting to now and duration auto-calculated), optionally adds/edits the starting fatigue check-in, records or attaches the **mandatory ending fatigue check-in** (`1–10`), and submits `POST /api/v1/activity-logs/:id/finish` — atomically creating any new check-in row(s) and transitioning the activity to `status = 'completed'` so it enters Today, Timeline, and (in Phase 4) Analytics. (Or user clicks **Discard**, calling `DELETE /api/v1/activity-logs/:id`, which removes the activity while keeping any linked starting check-in as a standalone `fatigue_entries` row.)
+4. Later, user clicks **Finish Activity**, adjusts same-day `started_at`/`ended_at` if needed (with `ended_at` defaulting to now, duration automatically calculated with no manual duration field, and `"Times are an estimate"` available if times are approximate), optionally adds/edits the starting fatigue check-in, records or attaches the **mandatory ending fatigue check-in** (`1–10`), and submits `POST /api/v1/activity-logs/:id/finish` — atomically creating any new check-in row(s) and transitioning the activity to `status = 'completed'` so it enters Today, Timeline, PDF exports, and (in Phase 5) Analytics. (Or user clicks **Discard**, calling `DELETE /api/v1/activity-logs/:id`, which removes the activity while keeping any linked starting check-in as a standalone `fatigue_entries` row.)
 
 #### C. Daily Context Quick-Add & Copy from Yesterday (Default `/` Log Screen, `/today`, `/timeline`)
 1. On `/`, a compact, collapsed-by-default **Daily Context** strip expands inline to pick a reusable factor template (`daily_factor_templates`, e.g., `Illness` or `High stress`) or type a one-off label plus optional notes (no severity rating), sending `POST /api/v1/daily-context` for a single New Zealand calendar date (`entryDate`).
 2. For ongoing multi-day conditions (such as a multi-day illness), clicking **Copy from yesterday** sends `POST /api/v1/daily-context/copy-from-previous-day`, idempotently copying yesterday's entries into today while skipping factors already present on today's date.
-3. Day-level context entries appear as pills/items on `/today` and `/timeline`, are included in `v_unified_timeline` and JSON/CSV exports, and feed Phase 4 trend-chart annotations and confounder filtering.
+3. Day-level context entries appear as pills/items on `/today` and `/timeline`, are included in `v_unified_timeline`, JSON/CSV exports, and Phase 4 A4 PDF exports, and feed Phase 5 trend-chart annotations and confounder filtering.
 
 #### D. Post-Event Conversion to Activity Log (`/today` & `/library`)
 1. User views past single-day `upcoming_events` whose `event_date < today` (in `Pacific/Auckland`) and `status = 'upcoming'` on the review-only **Today** screen (`/today`) or Events tab.
-2. User clicks **Log as Activity**, confirming/adjusting expected outcome `kind` (`draining | restorative | neutral`), optionally recording or attaching a starting fatigue check-in, recording or attaching the mandatory ending fatigue check-in (`1–10`), and setting optional `duration_minutes` or `notes`.
+2. User clicks **Log as Activity**, confirming/adjusting expected outcome `kind` (`draining | restorative | neutral`), optionally recording or attaching a starting fatigue check-in, recording or attaching the mandatory ending fatigue check-in (`1–10`), and setting optional same-day start/end times (automatically calculating duration, with `"Times are an estimate"` available) or `notes`.
 3. `web` sends `POST /api/v1/events/:id/convert`.
 4. `api` runs a **single PostgreSQL transaction**:
    - Verifies the event is still `status = 'upcoming'` (returning `409 Conflict` if already converted, cancelled, or dismissed)
    - Creates any inline `fatigue_entries` row(s) and verifies any attached existing check-in IDs
    - Inserts a new completed row into `activity_logs` (`status = 'completed'`, `source_event_id = :id`, `start_fatigue_entry_id`, `end_fatigue_entry_id`, carrying forward `upcoming_events.start_time` into `started_at` / `time_of_day` when not explicitly overridden)
    - Updates `upcoming_events.status = 'converted'`
-5. The event now feeds directly into Today, Timeline, and (in Phase 4) analytical views without duplicate entries.
+5. The event now feeds directly into Today, Timeline, PDF exports, and (in Phase 5) analytical views without duplicate entries.
 
-#### E. Pattern Discovery & Lag Correlation *(Deferred to Post-MVP Phase 4)*
-1. Automated pattern discovery is intentionally deferred until the final implementation phase so exact crash-detection formulas and lag-correlation definitions can be validated against real collected data.
-2. When implemented in Phase 4, analytics endpoints will query documented PostgreSQL analytical views (filtering strictly to completed `activity_logs`) so the **Web UI** and **Google Antigravity** ad-hoc SQL queries always share the exact same definitions.
-3. During MVP (Phases 1–3), Google Antigravity can already query raw tables and `v_unified_timeline` directly via `fatigue_readonly` or `/api/v1/export/json`.
+#### E. Printable A4 Weekly PDF Export *(Phase 4 — Pre-Analytics)*
+1. From **Settings & Data** (or **Timeline**), the user picks a **start date** (anchored to its `en-NZ` Monday-start week) and a **number of weeks** and clicks **Export Weekly PDF (A4)**.
+2. `web` requests `GET /api/v1/export/pdf?startDate=...&weeks=...`; `api` queries fatigue check-ins, completed activities (including `times_are_estimated` and linked start→end fatigue), and daily context entries for those weeks and generates a single print-ready **A4** (`210mm × 297mm`) `.pdf` with each Monday–Sunday week laid out on dedicated page(s).
+3. The user prints the downloaded PDF on physical A4 paper to inspect patterns manually before finalizing Phase 5's automated analytics.
+
+#### F. Pattern Discovery & Lag Correlation *(Deferred to Post-MVP Phase 5)*
+1. Automated pattern discovery is intentionally deferred until Phase 5 so exact crash-detection formulas and lag-correlation definitions can be validated against real collected data and Phase 4 paper analysis.
+2. When implemented in Phase 5, analytics endpoints will query documented PostgreSQL analytical views (filtering strictly to completed `activity_logs`) so the **Web UI** and **Google Antigravity** ad-hoc SQL queries always share the exact same definitions.
+3. During MVP (Phases 1–4), Google Antigravity can already query raw tables and `v_unified_timeline` directly via `fatigue_readonly` or `/api/v1/export/json`.
 
 ---
 
@@ -152,9 +157,9 @@ Because Fatigue Manager stores personal health and energy history inside Docker,
    - A documented helper script (`scripts/backup-db.ps1`) runs `pg_dump -Fc -f /tmp/<file>.dump` **inside** the `postgres` container, copies the binary dump out via `docker compose cp` into a git-ignored local `./backups/` folder with an NZ (`Pacific/Auckland`) timestamp, and deletes the temporary container file. *(Never redirect binary `pg_dump` stdout with PowerShell `>` / `Out-File`, as Windows PowerShell 5.1 re-encodes redirected stdout as UTF-16 text and silently corrupts binary `.dump` files.)*
    - A companion `scripts/restore-db.ps1` stops `api` first (`docker compose stop api`, preventing active connection pools from locking or conflicting with schema replacement), copies the selected `.dump` file into the `postgres` container via `docker compose cp`, runs `pg_restore --clean --if-exists --no-owner`, deletes the temporary container file, re-verifies `fatigue_readonly` `SELECT` grants and row counts, and starts `api` again (`docker compose start api`) so migrations/`views.sql` and DB pools re-initialize cleanly.
    - **Dedicated Backup & Restore Guide (`docs/database-backup.md`):** Once core daily logging is implemented in Phase 1 (when real personal data begins accumulating), the operational database backup and restore process MUST be documented in a dedicated `docs/database-backup.md` file (and linked from `README.md`), covering script usage, backup file locations/retention, off-machine backup copies, verification, and restore steps—then kept in sync and re-verified during Phase 3's full round-trip test.
-3. **Application-Level Exports (One-Way JSON & CSV):**
-   - The UI provides one-click **Export JSON** (complete structured snapshot of all tables + settings) and **Export CSV** (human-readable tabular files) via `/api/v1/export`.
-   - These exports are **strictly one-way** for portability and ad-hoc AI analysis; in-app JSON import is explicitly out of scope, and `pg_dump` / `pg_restore` remains the sole supported backup and restore mechanism.
+3. **Application-Level Exports (One-Way JSON, CSV & Printable A4 PDF):**
+   - The UI provides one-click **Export JSON** (complete structured snapshot of all tables + settings), **Export CSV** (human-readable tabular files), and *(Phase 4)* **Export Weekly PDF (A4)** (backend-generated multi-week print report on A4 paper) via `/api/v1/export`.
+   - These exports are **strictly one-way** for portability, physical paper review, and ad-hoc AI analysis; in-app JSON import is explicitly out of scope, and `pg_dump` / `pg_restore` remains the sole supported backup and restore mechanism.
 
 ---
 

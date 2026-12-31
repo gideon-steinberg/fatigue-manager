@@ -2,7 +2,7 @@
 
 A plain-language guide to starting, using, updating, and protecting your daily **Fatigue Manager** application on Windows.
 
-> **Current App Status (Phase 1.5 Complete — Linked Activity Fatigue Check-Ins & DB Constraint Hardening):** Daily fatigue check-ins (2-click with Undo and retroactive dating), expected-outcome Activity Library (`Draining`, `Restorative`, and `Neutral`) and activity logging linked directly to optional starting and mandatory ending `1–10` fatigue check-ins (enforced at the PostgreSQL level; create new inline or attach an existing check-in from that day), calm Start/Finish/Discard tracking, reusable Daily Factors & single-day Daily Context (with "Copy from yesterday"), the review-only **Today** screen, and verified database backups/restores are live today. Upcoming events, unified timeline, one-way exports, and pattern analytics roll out in Phases 2–4. See [Database Backup & Restore Guide](database-backup.md) for full backup/restore procedures.
+> **Current App Status (Phase 1.5 Complete — Linked Activity Fatigue Check-Ins & DB Constraint Hardening):** Daily fatigue check-ins (2-click with Undo and retroactive dating), expected-outcome Activity Library (`Draining`, `Restorative`, and `Neutral`) and activity logging linked directly to optional starting and mandatory ending `1–10` fatigue check-ins (enforced at the PostgreSQL level; create new inline or attach an existing check-in from that day), calm Start/Finish/Discard tracking, reusable Daily Factors & single-day Daily Context (with "Copy from yesterday"), the review-only **Today** screen, and verified database backups/restores are live today. Retroactive ergonomics & the Chronological Data Checker (Phase 1.6), upcoming events (Phase 2), unified timeline & JSON/CSV exports (Phase 3), printable A4 weekly PDF export (Phase 4), pattern analytics (Phase 5), and post-implementation test audit & code review (Phases 6–7) roll out next. See [Database Backup & Restore Guide](database-backup.md) for full backup/restore procedures.
 
 ---
 
@@ -168,7 +168,7 @@ Fatigue Manager includes a dedicated `fatigue_readonly` PostgreSQL user that can
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/query-readonly.ps1 -Query "SELECT * FROM user_settings;"
 ```
 
-*(As Phase 1–4 tables and views populate with logs, you can query `fatigue_entries`, `activity_logs`, `daily_context_entries`, `upcoming_events`, and `v_unified_timeline` the same way.)*
+*(As Phases 1–5 tables and views populate with logs, you can query `fatigue_entries`, `activity_logs`, `daily_context_entries`, `upcoming_events`, and `v_unified_timeline` the same way.)*
 
 ---
 
