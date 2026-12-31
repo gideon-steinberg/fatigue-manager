@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   ACTIVITY_KIND_VALUES,
-  TIME_OF_DAY_VALUES,
   computeDurationMinutes,
   formatDateShort,
   getNzDateString,
@@ -10,7 +9,6 @@ import {
   type ActivityKind,
   type ActivityLog,
   type ActivityTemplate,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
 import {
@@ -38,7 +36,7 @@ interface QuickActivityCardProps {
   onRequestDiscardActive: () => void;
 }
 
-type ActivityLogMode = 'completed' | 'start';
+type ActivityLogMode = 'start' | 'completed';
 
 export function QuickActivityCard({
   inProgressActivity,
@@ -46,7 +44,7 @@ export function QuickActivityCard({
   onRequestDiscardActive,
 }: QuickActivityCardProps) {
   const todayNz = getNzDateString();
-  const [mode, setMode] = useState<ActivityLogMode>('completed');
+  const [mode, setMode] = useState<ActivityLogMode>('start');
   const [kind, setKind] = useState<ActivityKind>('draining');
   const [search, setSearch] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<ActivityTemplate | null>(null);
@@ -60,7 +58,6 @@ export function QuickActivityCard({
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [timesAreEstimated, setTimesAreEstimated] = useState(false);
-  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay | ''>('');
   const [notes, setNotes] = useState('');
   const [optionalOpen, setOptionalOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -142,7 +139,6 @@ export function QuickActivityCard({
     setStartTime('');
     setEndTime('');
     setTimesAreEstimated(false);
-    setTimeOfDay('');
     setNotes('');
     setOptionalOpen(false);
     setErrorMessage(null);
@@ -247,7 +243,6 @@ export function QuickActivityCard({
           ...(startedAtIso ? { startedAt: startedAtIso } : {}),
           ...(endedAtIso ? { endedAt: endedAtIso } : {}),
           ...(startedAtIso ? { timesAreEstimated } : {}),
-          ...(timeOfDay ? { timeOfDay } : {}),
           notes: trimmedNotes,
         });
         resetForm();
@@ -305,22 +300,6 @@ export function QuickActivityCard({
           >
             <button
               type="button"
-              data-testid="activity-mode-completed"
-              aria-pressed={mode === 'completed'}
-              onClick={() => {
-                setMode('completed');
-                setConflictMessage(null);
-              }}
-              className="rounded-md px-2.5 py-1 transition-colors"
-              style={{
-                backgroundColor: mode === 'completed' ? 'var(--bg-surface)' : 'transparent',
-                color: mode === 'completed' ? 'var(--text-primary)' : 'var(--text-secondary)',
-              }}
-            >
-              Log Completed
-            </button>
-            <button
-              type="button"
               data-testid="activity-mode-start"
               aria-pressed={mode === 'start'}
               onClick={() => {
@@ -334,6 +313,22 @@ export function QuickActivityCard({
               }}
             >
               Start Now
+            </button>
+            <button
+              type="button"
+              data-testid="activity-mode-completed"
+              aria-pressed={mode === 'completed'}
+              onClick={() => {
+                setMode('completed');
+                setConflictMessage(null);
+              }}
+              className="rounded-md px-2.5 py-1 transition-colors"
+              style={{
+                backgroundColor: mode === 'completed' ? 'var(--bg-surface)' : 'transparent',
+                color: mode === 'completed' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              Log Completed
             </button>
           </div>
         </div>
@@ -602,7 +597,7 @@ export function QuickActivityCard({
                       data-testid="quick-activity-auto-duration"
                       style={{
                         color: autoDurationPreview.error
-                          ? 'var(--accent-crash)'
+                          ? 'var(--accent-error)'
                           : 'var(--text-secondary)',
                       }}
                     >
@@ -627,27 +622,6 @@ export function QuickActivityCard({
                       <span style={{ color: 'var(--text-secondary)' }}>Times are an estimate</span>
                     </label>
                   </div>
-                  <label className="col-span-2 flex flex-col gap-1 text-xs">
-                    <span style={{ color: 'var(--text-secondary)' }}>Time of day</span>
-                    <select
-                      aria-label="Activity time of day"
-                      value={timeOfDay}
-                      onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay | '')}
-                      className="rounded-md border px-2 py-1 text-xs"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <option value="">Auto / none</option>
-                      {TIME_OF_DAY_VALUES.map((tod) => (
-                        <option key={tod} value={tod}>
-                          {tod.charAt(0).toUpperCase() + tod.slice(1)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
                   <label className="col-span-2 flex flex-col gap-1 text-xs">
                     <span style={{ color: 'var(--text-secondary)' }}>Notes</span>
                     <input
@@ -746,7 +720,7 @@ export function QuickActivityCard({
         )}
 
         {errorMessage && (
-          <p role="alert" className="text-xs font-medium" style={{ color: 'var(--accent-crash)' }}>
+          <p role="alert" className="text-xs font-medium" style={{ color: 'var(--accent-error)' }}>
             {errorMessage}
           </p>
         )}

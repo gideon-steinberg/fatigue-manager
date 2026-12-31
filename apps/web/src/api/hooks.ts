@@ -32,7 +32,7 @@ import type {
 import { apiRequest, buildQueryString } from './client';
 
 export const queryKeys = {
-  fatigueEntries: (params?: { from?: string; to?: string; crashOnly?: boolean }) =>
+  fatigueEntries: (params?: { from?: string; to?: string }) =>
     ['fatigueEntries', params ?? {}] as const,
   activityTemplates: (params?: { kind?: ActivityKind; includeArchived?: boolean }) =>
     ['activityTemplates', params ?? {}] as const,
@@ -53,7 +53,7 @@ export const queryKeys = {
 // --- Fatigue Entries ---
 
 export function useFatigueEntries(
-  params?: { from?: string; to?: string; crashOnly?: boolean },
+  params?: { from?: string; to?: string },
   options?: { enabled?: boolean },
 ) {
   return useQuery({
@@ -63,7 +63,6 @@ export function useFatigueEntries(
       const qs = buildQueryString({
         from: params?.from,
         to: params?.to,
-        crashOnly: params?.crashOnly,
       });
       const res = await apiRequest<FatigueEntriesResponse>(`/api/v1/fatigue-entries${qs}`);
       return res.items;

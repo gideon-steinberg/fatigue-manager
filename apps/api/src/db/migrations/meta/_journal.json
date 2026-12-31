@@ -43,6 +43,13 @@
       "when": 1767230000000,
       "tag": "0005_fatigue_occurred_at",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1767240000000,
+      "tag": "0006_remove_time_of_day_and_crash_flare",
+      "breakpoints": true
     }
   ]
 }

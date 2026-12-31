@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ActivityCheckInInputSchema,
   ApiErrorEnvelopeSchema,
+  CHRONOLOGY_ISSUE_CODE_VALUES,
   ChronologyCheckQuerySchema,
   CreateActivityLogSchema,
   CreateActivityTemplateSchema,
@@ -12,6 +13,8 @@ import {
   HealthResponseSchema,
   IsoDateSchema,
   ListActivityLogsQuerySchema,
+  ListFatigueEntriesQuerySchema,
+  NewActivityCheckInInputSchema,
   StartActivityLogSchema,
   UpdateActivityLogSchema,
   UpdateFatigueEntrySchema,
@@ -38,8 +41,19 @@ describe('Shared Zod schemas', () => {
     expect(CreateFatigueEntrySchema.safeParse({ fatigueLevel: 11 }).success).toBe(false);
     expect(CreateFatigueEntrySchema.safeParse({ fatigueLevel: 5.5 }).success).toBe(false);
 
-    const parsed = CreateFatigueEntrySchema.parse({ fatigueLevel: 7 });
-    expect(parsed.isCrashFlare).toBe(false);
+    // timeOfDay, isCrashFlare, and crashOnly are removed from fatigue schemas
+    expect('timeOfDay' in CreateFatigueEntrySchema.shape).toBe(false);
+    expect('isCrashFlare' in CreateFatigueEntrySchema.shape).toBe(false);
+    expect('timeOfDay' in UpdateFatigueEntrySchema.shape).toBe(false);
+    expect('isCrashFlare' in UpdateFatigueEntrySchema.shape).toBe(false);
+    expect('crashOnly' in ListFatigueEntriesQuerySchema.shape).toBe(false);
+    expect('timeOfDay' in NewActivityCheckInInputSchema.shape).toBe(false);
+    expect('isCrashFlare' in NewActivityCheckInInputSchema.shape).toBe(false);
+    expect('timeOfDay' in CreateActivityLogSchema.shape).toBe(false);
+    expect('timeOfDay' in FinishActivityLogSchema.shape).toBe(false);
+    expect('timeOfDay' in UpdateActivityLogSchema.shape).toBe(false);
+    expect(CHRONOLOGY_ISSUE_CODE_VALUES).not.toContain('activity_time_of_day_mismatch');
+    expect(CHRONOLOGY_ISSUE_CODE_VALUES).not.toContain('fatigue_time_of_day_mismatch');
 
     // occurredAt same-day Pacific/Auckland validation
     expect(
@@ -123,8 +137,7 @@ describe('Shared Zod schemas', () => {
       ActivityCheckInInputSchema.safeParse({
         mode: 'new',
         fatigueLevel: 8,
-        isCrashFlare: true,
-        notes: 'PEM hit',
+        notes: 'High fatigue',
       }).success,
     ).toBe(true);
     expect(ActivityCheckInInputSchema.safeParse({ mode: 'new', fatigueLevel: 11 }).success).toBe(

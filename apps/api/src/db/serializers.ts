@@ -8,7 +8,6 @@ import type {
   FatigueEntry,
   LinkedActivityRef,
   LinkedFatigueSummary,
-  TimeOfDay,
 } from '@fatigue/shared';
 import type {
   ActivityLogRow,
@@ -24,9 +23,7 @@ export function serializeLinkedFatigueSummary(row: FatigueEntryRow): LinkedFatig
     entryDate: row.entryDate,
     recordedAt: row.recordedAt.toISOString(),
     occurredAt: row.occurredAt ? row.occurredAt.toISOString() : null,
-    timeOfDay: row.timeOfDay as TimeOfDay,
     fatigueLevel: row.fatigueLevel,
-    isCrashFlare: row.isCrashFlare,
     notes: row.notes,
   };
 }
@@ -40,9 +37,7 @@ export function serializeFatigueEntry(
     entryDate: row.entryDate,
     recordedAt: row.recordedAt.toISOString(),
     occurredAt: row.occurredAt ? row.occurredAt.toISOString() : null,
-    timeOfDay: row.timeOfDay as TimeOfDay,
     fatigueLevel: row.fatigueLevel,
-    isCrashFlare: row.isCrashFlare,
     notes: row.notes,
     linkedActivities,
     createdAt: row.createdAt.toISOString(),
@@ -80,7 +75,6 @@ export function serializeActivityLog(
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
     endedAt: row.endedAt ? row.endedAt.toISOString() : null,
     timesAreEstimated: row.timesAreEstimated,
-    timeOfDay: (row.timeOfDay as TimeOfDay | null) ?? null,
     activityTemplateId: row.activityTemplateId,
     activityName: row.activityName,
     kind: row.kind as ActivityKind,

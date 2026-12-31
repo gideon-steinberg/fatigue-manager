@@ -9,9 +9,7 @@ export const CHRONOLOGY_ISSUE_CODE_VALUES = [
   'checkin_time_conflicts_with_activity',
   'overlapping_activities',
   'activity_timestamp_date_mismatch',
-  'activity_time_of_day_mismatch',
   'fatigue_timestamp_date_mismatch',
-  'fatigue_time_of_day_mismatch',
 ] as const;
 
 export const ChronologyIssueCodeSchema = z.enum(CHRONOLOGY_ISSUE_CODE_VALUES);

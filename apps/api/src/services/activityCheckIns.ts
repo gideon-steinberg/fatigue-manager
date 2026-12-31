@@ -1,11 +1,9 @@
 import { desc, eq, inArray, or } from 'drizzle-orm';
 import {
-  deriveTimeOfDay,
   getNzDateString,
   type ActivityCheckInInput,
   type ActivityLog,
   type LinkedActivityRef,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import {
@@ -48,7 +46,6 @@ export class InvalidCheckInOccurredAtError extends Error {
 
 export interface CheckInFallbackContext {
   entryDate: string;
-  timeOfDay: TimeOfDay;
   occurredAt: Date | null;
   fieldPath: 'startFatigueCheckIn' | 'endFatigueCheckIn';
 }
@@ -91,20 +88,12 @@ export async function resolveActivityCheckIn(
     resolvedOccurredAt = fallback.occurredAt;
   }
 
-  const resolvedTimeOfDay: TimeOfDay =
-    input.timeOfDay ??
-    (input.occurredAt && resolvedOccurredAt
-      ? deriveTimeOfDay(resolvedOccurredAt)
-      : fallback.timeOfDay);
-
   const [inserted] = await tx
     .insert(fatigueEntries)
     .values({
       entryDate: fallback.entryDate,
       occurredAt: resolvedOccurredAt,
-      timeOfDay: resolvedTimeOfDay,
       fatigueLevel: input.fatigueLevel,
-      isCrashFlare: input.isCrashFlare ?? false,
       notes: normalizeOptionalText(input.notes),
     })
     .returning();

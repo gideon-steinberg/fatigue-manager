@@ -75,18 +75,6 @@ export function InProgressActivityCard({
               Start fatigue: {startFatigue.fatigueLevel}
             </span>
           )}
-          {startFatigue?.isCrashFlare && (
-            <span
-              className="rounded-full border px-2 py-0.5 text-xs font-semibold"
-              style={{
-                backgroundColor: 'var(--accent-crash-soft)',
-                borderColor: 'var(--accent-crash)',
-                color: 'var(--accent-crash)',
-              }}
-            >
-              Crash / PEM
-            </span>
-          )}
         </div>
       </div>
 

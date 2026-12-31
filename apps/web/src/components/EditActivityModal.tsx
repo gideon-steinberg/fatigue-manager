@@ -2,14 +2,12 @@ import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import {
   ACTIVITY_KIND_VALUES,
-  TIME_OF_DAY_VALUES,
   computeDurationMinutes,
   getNzDateString,
   isoToNzDateAndTime,
   nzDateAndTimeToIso,
   type ActivityKind,
   type ActivityLog,
-  type TimeOfDay,
   type UpdateActivityLogInput,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
@@ -25,13 +23,6 @@ import {
 } from './ActivityCheckInPicker';
 import { ACTIVITY_KIND_META } from './activityKindMeta';
 import { useToast } from './ToastProvider';
-
-const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
 
 interface EditActivityModalProps {
   activity: ActivityLog;
@@ -51,7 +42,6 @@ export function EditActivityModal({ activity, onClose, onSaved }: EditActivityMo
   const [startTime, setStartTime] = useState(initialStartTime);
   const [endTime, setEndTime] = useState(initialEndTime);
   const [timesAreEstimated, setTimesAreEstimated] = useState(activity.timesAreEstimated);
-  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay | ''>(activity.timeOfDay ?? '');
   const [notes, setNotes] = useState(activity.notes ?? '');
   const [startCheckIn, setStartCheckIn] = useState<CheckInDraft>(() =>
     activity.startFatigueEntryId
@@ -141,7 +131,6 @@ export function EditActivityModal({ activity, onClose, onSaved }: EditActivityMo
       activityName: activityName.trim(),
       kind,
       category: category.trim() || null,
-      timeOfDay: timeOfDay === '' ? null : timeOfDay,
       notes: notes.trim() || null,
     };
 
@@ -275,82 +264,62 @@ export function EditActivityModal({ activity, onClose, onSaved }: EditActivityMo
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Date</span>
-              <input
-                type="date"
-                aria-label="Edit activity date"
-                value={activityDate}
-                max={todayNz}
-                onChange={(e) => e.target.value && setActivityDate(e.target.value)}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
+            <div className="col-span-2 grid grid-cols-3 gap-3">
+              <label className="flex flex-col gap-1 text-xs">
+                <span style={{ color: 'var(--text-secondary)' }}>Date</span>
+                <input
+                  type="date"
+                  aria-label="Edit activity date"
+                  value={activityDate}
+                  max={todayNz}
+                  onChange={(e) => e.target.value && setActivityDate(e.target.value)}
+                  className="rounded-md border px-2.5 py-1.5 text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
 
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Time of day</span>
-              <select
-                aria-label="Edit activity time of day"
-                value={timeOfDay}
-                onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay | '')}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <option value="">Auto / none</option>
-                {TIME_OF_DAY_VALUES.map((tod) => (
-                  <option key={tod} value={tod}>
-                    {TIME_OF_DAY_LABELS[tod]}
-                  </option>
-                ))}
-              </select>
-            </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span style={{ color: 'var(--text-secondary)' }}>Start time (24h NZ)</span>
+                <input
+                  type="time"
+                  aria-label="Edit activity start time"
+                  value={startTime}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setStartTime(next);
+                    if (!next) {
+                      setTimesAreEstimated(false);
+                    }
+                  }}
+                  className="rounded-md border px-2.5 py-1.5 text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
 
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Start time (24h NZ)</span>
-              <input
-                type="time"
-                aria-label="Edit activity start time"
-                value={startTime}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setStartTime(next);
-                  if (!next) {
-                    setTimesAreEstimated(false);
-                  }
-                }}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
-
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>End time (24h NZ)</span>
-              <input
-                type="time"
-                aria-label="Edit activity end time"
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </label>
+              <label className="flex flex-col gap-1 text-xs">
+                <span style={{ color: 'var(--text-secondary)' }}>End time (24h NZ)</span>
+                <input
+                  type="time"
+                  aria-label="Edit activity end time"
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  className="rounded-md border px-2.5 py-1.5 text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </label>
+            </div>
           </div>
 
           <div
@@ -360,7 +329,7 @@ export function EditActivityModal({ activity, onClose, onSaved }: EditActivityMo
             <span
               data-testid="edit-activity-auto-duration"
               style={{
-                color: durationPreview.error ? 'var(--accent-crash)' : 'var(--text-secondary)',
+                color: durationPreview.error ? 'var(--accent-error)' : 'var(--text-secondary)',
               }}
             >
               {durationPreview.error
@@ -438,7 +407,7 @@ export function EditActivityModal({ activity, onClose, onSaved }: EditActivityMo
             <p
               role="alert"
               className="text-xs font-medium"
-              style={{ color: 'var(--accent-crash)' }}
+              style={{ color: 'var(--accent-error)' }}
             >
               {errorMessage}
             </p>

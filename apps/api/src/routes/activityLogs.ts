@@ -15,10 +15,7 @@ import {
   UpdateActivityLogSchema,
   UuidSchema,
   computeDurationMinutes,
-  deriveTimeOfDay,
   getNzDateString,
-  type ActivityCheckInInput,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import { activityLogs, activityTemplates } from '../db/schema.js';
@@ -37,21 +34,11 @@ export interface ActivityLogRouteOptions {
 
 const IdParamsSchema = z.object({ id: UuidSchema });
 
-function resolveFallbackOccurredAt(
-  anchor: Date | null,
-  entryDate: string,
-  fallbackTod: TimeOfDay,
-  input: ActivityCheckInInput,
-  now: Date,
-): Date | null {
+function resolveFallbackOccurredAt(anchor: Date | null, entryDate: string, now: Date): Date | null {
   if (anchor !== null) {
     return anchor;
   }
-  const effectiveTod = input.mode === 'new' && input.timeOfDay ? input.timeOfDay : fallbackTod;
-  if (entryDate === getNzDateString(now) && effectiveTod === deriveTimeOfDay(now)) {
-    return now;
-  }
-  return null;
+  return entryDate === getNzDateString(now) ? now : null;
 }
 
 class ActiveActivityExistsError extends Error {
@@ -244,22 +231,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           );
       }
 
-      const effectiveTimeOfDay: TimeOfDay | null =
-        body.timeOfDay !== undefined
-          ? body.timeOfDay
-          : startedAt
-            ? deriveTimeOfDay(startedAt)
-            : null;
-
-      const startCheckInTod: TimeOfDay = startedAt
-        ? deriveTimeOfDay(startedAt)
-        : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
-      const endCheckInTod: TimeOfDay = endedAt
-        ? deriveTimeOfDay(endedAt)
-        : startedAt
-          ? deriveTimeOfDay(startedAt)
-          : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
-
       try {
         const result = await opts.db.transaction(async (tx) => {
           const createdFatigueEntryIds: string[] = [];
@@ -268,14 +239,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           if (body.startFatigueCheckIn) {
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveDate,
-              timeOfDay: startCheckInTod,
-              occurredAt: resolveFallbackOccurredAt(
-                startedAt,
-                effectiveDate,
-                startCheckInTod,
-                body.startFatigueCheckIn,
-                now,
-              ),
+              occurredAt: resolveFallbackOccurredAt(startedAt, effectiveDate, now),
               fieldPath: 'startFatigueCheckIn',
             });
             startFatigueEntryId = resolvedStart.row.id;
@@ -286,14 +250,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
 
           const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
             entryDate: effectiveDate,
-            timeOfDay: endCheckInTod,
-            occurredAt: resolveFallbackOccurredAt(
-              endedAt ?? startedAt,
-              effectiveDate,
-              endCheckInTod,
-              body.endFatigueCheckIn,
-              now,
-            ),
+            occurredAt: resolveFallbackOccurredAt(endedAt ?? startedAt, effectiveDate, now),
             fieldPath: 'endFatigueCheckIn',
           });
           const endFatigueEntryId = resolvedEnd.row.id;
@@ -313,7 +270,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               startedAt,
               endedAt,
               timesAreEstimated: effectiveTimesAreEstimated,
-              timeOfDay: effectiveTimeOfDay,
               activityTemplateId: effectiveTemplateId,
               activityName: effectiveName,
               kind: effectiveKind,
@@ -406,7 +362,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           : (template?.category ?? null);
       const startedAt = body.startedAt ? new Date(body.startedAt) : new Date();
       const effectiveDate = getNzDateString(startedAt);
-      const effectiveTimeOfDay = deriveTimeOfDay(startedAt);
 
       try {
         const result = await opts.db.transaction(async (tx) => {
@@ -426,7 +381,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           if (body.startFatigueCheckIn) {
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveDate,
-              timeOfDay: effectiveTimeOfDay,
               occurredAt: startedAt,
               fieldPath: 'startFatigueCheckIn',
             });
@@ -444,7 +398,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               startedAt,
               endedAt: null,
               timesAreEstimated: body.timesAreEstimated ?? false,
-              timeOfDay: effectiveTimeOfDay,
               activityTemplateId: effectiveTemplateId,
               activityName: effectiveName,
               kind: effectiveKind,
@@ -597,8 +550,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       }
 
       const effectiveDuration = computeDurationMinutes(effectiveStartedAt, effectiveEndedAt);
-      const effectiveTimeOfDay =
-        body.timeOfDay !== undefined ? body.timeOfDay : deriveTimeOfDay(effectiveStartedAt);
       const effectiveTimesAreEstimated = body.timesAreEstimated ?? existing.timesAreEstimated;
 
       try {
@@ -611,7 +562,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           } else if (body.startFatigueCheckIn !== undefined) {
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveActivityDate,
-              timeOfDay: deriveTimeOfDay(effectiveStartedAt),
               occurredAt: effectiveStartedAt,
               fieldPath: 'startFatigueCheckIn',
             });
@@ -623,7 +573,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
 
           const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
             entryDate: effectiveActivityDate,
-            timeOfDay: deriveTimeOfDay(effectiveEndedAt),
             occurredAt: effectiveEndedAt,
             fieldPath: 'endFatigueCheckIn',
           });
@@ -644,7 +593,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               startedAt: effectiveStartedAt,
               endedAt: effectiveEndedAt,
               timesAreEstimated: effectiveTimesAreEstimated,
-              timeOfDay: effectiveTimeOfDay,
               startFatigueEntryId: nextStartId,
               endFatigueEntryId: nextEndId,
               durationMinutes: effectiveDuration,
@@ -735,7 +683,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       }
 
       let effectiveActivityDate = existing.activityDate;
-      let effectiveTimeOfDay: TimeOfDay | null = (existing.timeOfDay as TimeOfDay | null) ?? null;
       let effectiveStartedAt = existing.startedAt;
       let effectiveEndedAt = existing.endedAt;
 
@@ -779,11 +726,8 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
               ),
             );
           }
-          effectiveTimeOfDay =
-            body.timeOfDay !== undefined ? body.timeOfDay : deriveTimeOfDay(newStartedAt);
           updates.startedAt = newStartedAt;
           updates.activityDate = effectiveActivityDate;
-          updates.timeOfDay = effectiveTimeOfDay;
         } else {
           if (body.activityDate !== undefined) {
             if (existing.startedAt && getNzDateString(existing.startedAt) !== body.activityDate) {
@@ -803,10 +747,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             effectiveActivityDate = body.activityDate;
             updates.activityDate = body.activityDate;
           }
-          if (body.timeOfDay !== undefined) {
-            effectiveTimeOfDay = body.timeOfDay;
-            updates.timeOfDay = body.timeOfDay;
-          }
         }
         if (body.timesAreEstimated !== undefined) {
           updates.timesAreEstimated = body.timesAreEstimated;
@@ -815,10 +755,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         if (body.activityDate !== undefined) {
           effectiveActivityDate = body.activityDate;
           updates.activityDate = body.activityDate;
-        }
-        if (body.timeOfDay !== undefined) {
-          effectiveTimeOfDay = body.timeOfDay;
-          updates.timeOfDay = body.timeOfDay;
         }
 
         effectiveStartedAt =
@@ -923,15 +859,6 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         }
       }
 
-      const startFallbackTod: TimeOfDay = effectiveStartedAt
-        ? deriveTimeOfDay(effectiveStartedAt)
-        : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
-      const endFallbackTod: TimeOfDay = effectiveEndedAt
-        ? deriveTimeOfDay(effectiveEndedAt)
-        : effectiveStartedAt
-          ? deriveTimeOfDay(effectiveStartedAt)
-          : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
-
       try {
         const hydrated = await opts.db.transaction(async (tx) => {
           let finalStartId = existing.startFatigueEntryId;
@@ -943,14 +870,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           } else if (body.startFatigueCheckIn !== undefined) {
             const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
               entryDate: effectiveActivityDate,
-              timeOfDay: startFallbackTod,
-              occurredAt: resolveFallbackOccurredAt(
-                effectiveStartedAt,
-                effectiveActivityDate,
-                startFallbackTod,
-                body.startFatigueCheckIn,
-                now,
-              ),
+              occurredAt: resolveFallbackOccurredAt(effectiveStartedAt, effectiveActivityDate, now),
               fieldPath: 'startFatigueCheckIn',
             });
             finalStartId = resolvedStart.row.id;
@@ -960,12 +880,9 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           if (body.endFatigueCheckIn !== undefined) {
             const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
               entryDate: effectiveActivityDate,
-              timeOfDay: endFallbackTod,
               occurredAt: resolveFallbackOccurredAt(
                 effectiveEndedAt ?? effectiveStartedAt,
                 effectiveActivityDate,
-                endFallbackTod,
-                body.endFatigueCheckIn,
                 now,
               ),
               fieldPath: 'endFatigueCheckIn',

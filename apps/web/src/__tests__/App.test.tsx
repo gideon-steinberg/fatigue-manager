@@ -36,15 +36,20 @@ describe('Phase 1.5 Web Application', () => {
     expect(screen.getByTestId('activity-kind-restorative')).toBeInTheDocument();
     expect(screen.getByTestId('activity-kind-neutral')).toBeInTheDocument();
 
-    // Completed mode displays mandatory Ending fatigue check-in picker (1-10) and collapsible Starting check-in
-    expect(screen.getByTestId('activity-end-checkin-level-6')).toBeInTheDocument();
+    // Start Now is the default selection and appears on the left of Log Completed
+    const startModeBtn = screen.getByTestId('activity-mode-start');
+    const completedModeBtn = screen.getByTestId('activity-mode-completed');
+    expect(startModeBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(completedModeBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(
+      startModeBtn.compareDocumentPosition(completedModeBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // Start Now mode shows collapsible Starting check-in and Start Activity, hiding Ending check-in
     expect(screen.getByTestId('activity-start-checkin-toggle')).toHaveAttribute(
       'aria-expanded',
       'false',
     );
-
-    // Switching activity card to Start Now hides Ending check-in picker and shows Start Activity
-    fireEvent.click(screen.getByTestId('activity-mode-start'));
     expect(screen.queryByTestId('activity-end-checkin-level-6')).not.toBeInTheDocument();
     expect(screen.getByTestId('submit-start-activity')).toBeInTheDocument();
 
@@ -57,12 +62,24 @@ describe('Phase 1.5 Web Application', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('daily-context-panel')).toBeInTheDocument();
 
-    // Switch back to Log Completed, open optional details: NO manual duration input, HAS "Times are an estimate"
-    fireEvent.click(screen.getByTestId('activity-mode-completed'));
+    // Switching to Log Completed displays mandatory Ending check-in picker and optional details:
+    // NO manual duration input, NO time-of-day or crash/PEM inputs, HAS "Times are an estimate"
+    fireEvent.click(completedModeBtn);
+    expect(screen.getByTestId('activity-end-checkin-level-6')).toBeInTheDocument();
+    expect(screen.getByTestId('submit-activity-log')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('activity-optional-toggle'));
     expect(screen.queryByLabelText(/duration/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/time of day/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/crash|pem/i)).not.toBeInTheDocument();
     expect(screen.getByTestId('activity-times-estimated')).toBeInTheDocument();
     expect(screen.getByTestId('quick-activity-auto-duration')).toBeInTheDocument();
+
+    // Open fatigue date controls: NO time-of-day select or crash/PEM checkbox
+    fireEvent.click(screen.getByTestId('fatigue-date-toggle'));
+    expect(screen.getByLabelText('Check-in date')).toBeInTheDocument();
+    expect(screen.getByLabelText('Check-in time')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/time of day/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/crash|pem/i)).not.toBeInTheDocument();
   });
 
   it('renders all 6 MVP navigation links in sidebar', () => {

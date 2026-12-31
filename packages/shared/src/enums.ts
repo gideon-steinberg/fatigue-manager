@@ -1,9 +1,5 @@
 import { z } from 'zod';
 
-export const TIME_OF_DAY_VALUES = ['morning', 'afternoon', 'evening', 'night'] as const;
-export const TimeOfDaySchema = z.enum(TIME_OF_DAY_VALUES);
-export type TimeOfDay = z.infer<typeof TimeOfDaySchema>;
-
 export const ACTIVITY_KIND_VALUES = ['draining', 'restorative', 'neutral'] as const;
 export const ActivityKindSchema = z.enum(ACTIVITY_KIND_VALUES);
 export type ActivityKind = z.infer<typeof ActivityKindSchema>;

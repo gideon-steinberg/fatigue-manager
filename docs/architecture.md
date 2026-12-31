@@ -81,8 +81,8 @@ flowchart LR
 ### 3.2 Key Data Flows
 
 #### A. Quick Fatigue Check-In (Default `/` Log Screen)
-1. On the distraction-free default **Log** screen (`/`), user taps a fatigue score (`1–10`), optionally toggles `Crash / PEM flare`, adjusts `entryDate`/`timeOfDay`, or adds a short note, and clicks **Save**.
-2. `web` sends `POST /api/v1/fatigue-entries` with `fatigueLevel`, optional `entryDate` (source of truth, defaulting to today in `Pacific/Auckland`), optional `timeOfDay`, `isCrashFlare`, and `notes`. The server stamps `recorded_at` as an audit timestamp recording when the check-in was entered (allowing valid disagreement with retroactive `entry_date`; see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)).
+1. On the distraction-free default **Log** screen (`/`), user taps a fatigue score (`1–10`), optionally adjusts `entryDate`/time or adds a short note, and clicks **Save**.
+2. `web` sends `POST /api/v1/fatigue-entries` with `fatigueLevel`, optional `entryDate` (source of truth, defaulting to today in `Pacific/Auckland`), optional `occurredAt`, and `notes`. The server stamps `recorded_at` as an audit timestamp recording when the check-in was entered (allowing valid disagreement with retroactive `entry_date`; see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)).
 3. `api` validates the payload via the shared Zod schema, inserts into `fatigue_entries`, and returns the created record.
 4. `web` invalidates TanStack Query caches for Today, Timeline, Trends, and Crash Analysis so all views reflect the new check-in immediately.
 
@@ -104,7 +104,7 @@ flowchart LR
 4. `api` runs a **single PostgreSQL transaction**:
    - Verifies the event is still `status = 'upcoming'` (returning `409 Conflict` if already converted, cancelled, or dismissed)
    - Creates any inline `fatigue_entries` row(s) and verifies any attached existing check-in IDs
-   - Inserts a new completed row into `activity_logs` (`status = 'completed'`, `source_event_id = :id`, `start_fatigue_entry_id`, `end_fatigue_entry_id`, carrying forward `upcoming_events.start_time` into `started_at` / `time_of_day` when not explicitly overridden)
+   - Inserts a new completed row into `activity_logs` (`status = 'completed'`, `source_event_id = :id`, `start_fatigue_entry_id`, `end_fatigue_entry_id`, carrying forward `upcoming_events.start_time` into `started_at` when not explicitly overridden)
    - Updates `upcoming_events.status = 'converted'`
 5. The event now feeds directly into Today, Timeline, PDF exports, and (in Phase 5) analytical views without duplicate entries.
 

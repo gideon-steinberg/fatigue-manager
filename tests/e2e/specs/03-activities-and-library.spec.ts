@@ -44,8 +44,9 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
     await page.getByTestId('create-activity-template-btn').click();
     await expect(page.getByTestId('toast-banner')).toContainText('Activity template saved');
 
-    // Navigate to / and log Activity 1 (Quiet rest) requiring mandatory ending check-in
+    // Navigate to / and switch to Log Completed to log Activity 1 (Quiet rest) requiring mandatory ending check-in
     await page.getByRole('link', { name: 'Log' }).click();
+    await page.getByTestId('activity-mode-completed').click();
     await page.getByTestId('activity-kind-restorative').click();
     await page.getByRole('button', { name: /Quiet rest/ }).click();
 
@@ -125,6 +126,8 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
     await page.getByTestId('activity-end-checkin-level-8').click();
     await page.getByTestId('activity-optional-toggle').click();
     await expect(page.getByLabel('Activity duration (minutes)')).toHaveCount(0);
+    await expect(page.getByLabel(/time of day/i)).toHaveCount(0);
+    await expect(page.getByLabel(/crash|pem/i)).toHaveCount(0);
     await page.getByLabel('Activity category').fill('Physical');
     await page.getByLabel('Activity start time').fill('14:00');
     await page.getByLabel('Activity end time').fill('15:00');
@@ -169,10 +172,11 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
     await expect(page.getByTestId('today-log-feed')).toContainText('End fatigue: 8 · 60m');
     await expect(page.getByTestId('today-log-feed')).toContainText('Physical');
 
-    // Editing Yard work via EditActivityModal has no manual duration input and updates times & estimated toggle cleanly
+    // Editing Yard work via EditActivityModal has no manual duration or time-of-day input and updates times & estimated toggle cleanly
     await page.getByRole('button', { name: 'Edit Yard work' }).click();
     await expect(page.getByTestId('edit-activity-modal')).toBeVisible();
     await expect(page.getByLabel(/duration/i)).toHaveCount(0);
+    await expect(page.getByLabel(/time of day/i)).toHaveCount(0);
     await page.getByLabel('Edit activity end time').fill('15:30');
     await expect(page.getByTestId('edit-activity-auto-duration')).toContainText(
       'Auto-calculated duration: 90 min',
@@ -193,8 +197,19 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
 
     await page.goto('/');
 
-    // Switch to Start Now mode and start a draining activity WITH an optional starting check-in (4)
-    await page.getByTestId('activity-mode-start').click();
+    // Start Now is selected by default on the left of Log Completed; start a draining activity WITH an optional starting check-in (4)
+    const startModeBtn = page.getByTestId('activity-mode-start');
+    const completedModeBtn = page.getByTestId('activity-mode-completed');
+    await expect(startModeBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(completedModeBtn).toHaveAttribute('aria-pressed', 'false');
+    const [startBox, completedBox] = await Promise.all([
+      startModeBtn.boundingBox(),
+      completedModeBtn.boundingBox(),
+    ]);
+    expect(startBox).not.toBeNull();
+    expect(completedBox).not.toBeNull();
+    expect(startBox!.x).toBeLessThan(completedBox!.x);
+
     await page.getByLabel('Activity name').fill('Deep focus coding');
     await page.getByTestId('activity-start-checkin-toggle').click();
     await page.getByTestId('activity-start-checkin-level-4').click();
@@ -216,8 +231,8 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
     await expect(page.getByTestId('in-progress-activity-card')).toContainText('Deep focus coding');
     await expect(page.getByTestId('in-progress-start-fatigue')).toContainText('Start fatigue: 4');
 
-    // Attempting to start a second activity triggers 409 conflict & calm prompt
-    await page.getByTestId('activity-mode-start').click();
+    // Attempting to start a second activity triggers 409 conflict & calm prompt (Start Now is default after reload)
+    await expect(page.getByTestId('activity-mode-start')).toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Activity name').fill('Second activity');
     const conflictPromise = page.waitForResponse(
       (res) => res.url().includes('/api/v1/activity-logs/start') && res.status() === 409,
@@ -264,7 +279,7 @@ test.describe('Phase 1.5 — Activity Library & Linked Fatigue Check-Ins (FR-2, 
 
     // Start another activity with a starting check-in and Discard it -> removes activity while PRESERVING start check-in
     await page.getByRole('link', { name: 'Log', exact: true }).click();
-    await page.getByTestId('activity-mode-start').click();
+    await expect(page.getByTestId('activity-mode-start')).toHaveAttribute('aria-pressed', 'true');
     await page.getByLabel('Activity name').fill('Accidental start');
     await page.getByTestId('activity-start-checkin-toggle').click();
     await page.getByTestId('activity-start-checkin-level-3').click();

@@ -11,7 +11,7 @@
    - Per NFR-12, Fatigue Manager runs exclusively in the **New Zealand timezone (`Pacific/Auckland`)**, automatically accounting for daylight saving transitions between **NZST (`UTC+12`)** and **NZDT (`UTC+13`)** via IANA timezone rules (including 23-hour spring-forward and 25-hour fall-back days).
    - Daily fatigue patterns, timelines, and lag windows (`Day +1`, `+2`, `+3`) are anchored to **New Zealand (`Pacific/Auckland`) calendar days**, not raw 24-hour UTC offsets.
    - Storing `entry_date DATE` (`fatigue_entries`, `daily_context_entries`) and `activity_date DATE` (`activity_logs`) explicitly (derived using `Pacific/Auckland`, never UTC date slicing or hardcoded `+12`/`+13` offsets) alongside timestamps (`occurred_at` and `recorded_at` on `fatigue_entries`; optional `started_at` and `ended_at` on `activity_logs`) prevents midnight and DST boundary bugs and makes SQL date arithmetic (`activity_date + INTERVAL '1 day'`) exact and index-friendly across DST transitions.
-   - **Design Decision — `entry_date`, `occurred_at` Domain Timestamp & `recorded_at` Audit Log (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)):** On `fatigue_entries`, `entry_date` is the **sole source of truth** for which calendar day a check-in belongs to (timeline placement, daily rollups, and Phase 5 analytics). `occurred_at` (`TIMESTAMPTZ NULL`, added in migration `0005`) is the optional, editable **domain timestamp** recording when the fatigue state actually occurred on `entry_date` in `Pacific/Auckland` (`NULL` for date + `time_of_day`-bucket-only retroactive check-ins; automatically defaulted from `started_at` / `ended_at` on inline activity check-ins). `recorded_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`) serves strictly as an **immutable audit timestamp** recording when the entry was logged. Disagreement between `entry_date`/`occurred_at` and `recorded_at` on retroactive entries is valid and intentionally preserved (never overwritten on edits).
+   - **Design Decision — `entry_date`, `occurred_at` Domain Timestamp & `recorded_at` Audit Log (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)):** On `fatigue_entries`, `entry_date` is the **sole source of truth** for which calendar day a check-in belongs to (timeline placement, daily rollups, and Phase 5 analytics). `occurred_at` (`TIMESTAMPTZ NULL`, added in migration `0005`) is the optional, editable **domain timestamp** recording when the fatigue state actually occurred on `entry_date` in `Pacific/Auckland` (`NULL` for untimed retroactive check-ins; defaulted to `now()` on live same-day entries and from `started_at` / `ended_at` on inline activity check-ins). `recorded_at` (`TIMESTAMPTZ NOT NULL DEFAULT now()`) serves strictly as an **immutable audit timestamp** recording when the entry was logged. Disagreement between `entry_date`/`occurred_at` and `recorded_at` on retroactive entries is valid and intentionally preserved (never overwritten on edits). *(Migration `0006` removed `time_of_day` and `is_crash_flare` — timestamps are sufficient and time-of-day can be derived when needed.)*
    - PostgreSQL is configured with `ALTER DATABASE <db> SET timezone TO 'Pacific/Auckland'` (in addition to container `TZ=Pacific/Auckland` and `PGTZ=Pacific/Auckland`) so every client session—including `node-postgres`—evaluates `CURRENT_DATE` and `AT TIME ZONE 'Pacific/Auckland'` in New Zealand local time year-round.
    - In Drizzle ORM, all `DATE` columns MUST remain string-typed (`mode: 'string'`, returning `YYYY-MM-DD`) so `node-postgres` never coerces calendar dates into JavaScript `Date` objects.
    - **Automatic `updated_at` Maintenance:** A shared PostgreSQL `BEFORE UPDATE` trigger (`set_updated_at()`) is attached to every table with an `updated_at` column so modification timestamps stay accurate across every update path without relying on manual ORM assignments.
@@ -46,10 +46,8 @@ erDiagram
         uuid id PK
         date entry_date "Source of truth NZ calendar date (Pacific/Auckland)"
         timestamptz recorded_at "Immutable audit timestamp (when logged; may differ on retroactive entries)"
-        timestamptz occurred_at "Nullable editable domain timestamp on entry_date (NULL for bucket-only entries)"
-        text time_of_day "morning | afternoon | evening | night"
+        timestamptz occurred_at "Nullable editable domain timestamp on entry_date (NULL for untimed entries)"
         smallint fatigue_level "1 (fresh) to 10 (exhausted)"
-        boolean is_crash_flare "Manual crash/PEM toggle"
         text notes "Optional"
         timestamptz created_at
         timestamptz updated_at
@@ -87,7 +85,6 @@ erDiagram
         timestamptz started_at "Required when in_progress; optional same-day when completed"
         timestamptz ended_at "NULL when in_progress; optional same-day >= started_at"
         boolean times_are_estimated "True if start/end times are rough estimates (Phase 1.6)"
-        text time_of_day "Optional: morning | afternoon | evening | night"
         uuid activity_template_id FK "Nullable (NULL for ad-hoc)"
         text activity_name "Snapshot or ad-hoc title"
         text kind "draining | restorative | neutral (expected outcome)"
@@ -154,23 +151,16 @@ Stores individual fatigue check-ins (multiple entries per day supported).
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
 | `entry_date` | `DATE` | `NOT NULL` | **Source of truth** New Zealand (`Pacific/Auckland`) calendar date for daily rollups, timeline placement, and analytics. |
 | `recorded_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | **Immutable audit timestamp** recording when the check-in was entered. Intentionally preserved unaltered even when `entry_date` or `occurred_at` is retroactive or later edited (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)). |
-| `occurred_at` | `TIMESTAMPTZ` | `NULL` | *(Migration `0005`)* Editable **domain timestamp** for when the fatigue occurred on `entry_date` in `Pacific/Auckland`. Defaulted from `started_at`/`ended_at` for inline activity check-ins, `now()` for live same-bucket standalone check-ins, and `NULL` for date + `time_of_day`-bucket-only retroactive entries. |
-| `time_of_day` | `TEXT` | `NOT NULL CHECK (IN ('morning','afternoon','evening','night'))` | Auto-derived from `occurred_at` (or current `Pacific/Auckland` wall-clock time on live entries); manually selectable/overridable. |
+| `occurred_at` | `TIMESTAMPTZ` | `NULL` | *(Migration `0005`)* Editable **domain timestamp** for when the fatigue occurred on `entry_date` in `Pacific/Auckland`. Defaulted from `started_at`/`ended_at` for inline activity check-ins, `now()` for live same-day entries, and `NULL` for untimed prior-day retroactive entries. |
 | `fatigue_level` | `SMALLINT` | `NOT NULL CHECK (BETWEEN 1 AND 10)` | `1` = fresh/minimal fatigue, `10` = severe exhaustion. |
-| `is_crash_flare` | `BOOLEAN` | `NOT NULL DEFAULT false` | Explicit user toggle for a crash / PEM flare. |
 | `notes` | `TEXT` | `NULL` | Optional qualitative context. |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp (maintained by `set_updated_at()` trigger). |
 
-**Time-of-Day Auto-Tagging Convention (`Pacific/Auckland` Wall-Clock Time, DST-Aware):**
-- `morning`: `05:00 – 11:59`
-- `afternoon`: `12:00 – 16:59`
-- `evening`: `17:00 – 20:59`
-- `night`: `21:00 – 04:59`
+*(Historical note: `time_of_day`, `is_crash_flare`, and `idx_fatigue_entries_crash` were removed in migration `0006`.)*
 
 **Indexes:**
 - `idx_fatigue_entries_date_occurred ON fatigue_entries (entry_date DESC, occurred_at DESC NULLS LAST, recorded_at DESC)`
-- `idx_fatigue_entries_crash ON fatigue_entries (entry_date) WHERE is_crash_flare = true`
 
 ---
 
@@ -227,7 +217,6 @@ Stores actual activities performed on a given day (tagged with expected outcome 
 | `started_at` | `TIMESTAMPTZ` | `NULL` | Start timestamp on `activity_date` (required when `status = 'in_progress'`; optional for fast date-only completed logging; editable on finish/edit). |
 | `ended_at` | `TIMESTAMPTZ` | `NULL` | Finish timestamp on `activity_date` (`NULL` while `in_progress`; defaults to `now()` on finish and editable; must satisfy `ended_at >= started_at` and fall on the same `Pacific/Auckland` calendar date as `activity_date`). |
 | `times_are_estimated` | `BOOLEAN` | `NOT NULL DEFAULT false` | *(Added in Phase 1.6)* Marks `started_at`/`ended_at` as approximate estimates rather than exact recorded times; enforced `false` whenever `started_at IS NULL` via `chk_activity_logs_estimated_times`. |
-| `time_of_day` | `TEXT` | `NULL CHECK (time_of_day IS NULL OR time_of_day IN ('morning','afternoon','evening','night'))` | Optional time-of-day bucket (auto-derived from `started_at` in `Pacific/Auckland` when available, overridable). |
 | `activity_template_id` | `UUID` | `NULL REFERENCES activity_templates(id) ON DELETE SET NULL` | Null for one-off ad-hoc entries (and cleared to `NULL` if the user overrides `kind` away from the template's expected outcome). |
 | `activity_name` | `TEXT` | `NOT NULL CHECK (length(trim(activity_name)) > 0)` | Copied from template or typed ad-hoc. |
 | `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative', 'neutral'))` | Expected outcome (`draining`, `restorative`, or `neutral`) — used to surface discrepancies against observed fatigue shifts. |
@@ -327,20 +316,19 @@ Standardized columns:
 - `item_id` (`UUID`)
 - `item_date` (`DATE` — `entry_date` for check-ins and daily context, `activity_date` for activities, `event_date` for events)
 - `item_time` (`TIMESTAMPTZ`, nullable):
-  - For `fatigue_entries`: `occurred_at` (nullable same-day domain timestamp — naturally `NULL` for date + `time_of_day`-bucket-only retroactive check-ins, never misrepresenting `recorded_at`)
+  - For `fatigue_entries`: `occurred_at` (nullable same-day domain timestamp — naturally `NULL` for untimed retroactive check-ins, never misrepresenting `recorded_at`)
   - For `activity_logs`: `started_at`
   - For `upcoming_events`: `(event_date + start_time) AT TIME ZONE 'Pacific/Auckland'` when `start_time IS NOT NULL`, else `NULL`
   - For `daily_context_entries`: `NULL` (day-level)
-- `time_of_day` (`TEXT`, nullable — populated for `fatigue_entries` and `activity_logs`, `NULL` for `event` and `daily_context`; used for intra-day ordering when `item_time IS NULL`)
 - `recorded_at` (`TIMESTAMPTZ` — audit timestamp: `fatigue_entries.recorded_at` for check-ins, `created_at` for other item types; available for audit surfacing or secondary tie-breaking)
-- `title`, `fatigue_level` (`fatigue_entries.fatigue_level` for check-ins, `NULL` for other item types), `start_fatigue_level` / `end_fatigue_level` (joined from linked `fatigue_entries` for completed activities, `NULL` for other item types), `start_fatigue_entry_id` / `end_fatigue_entry_id` (for completed activities), `times_are_estimated` (`activity_logs.times_are_estimated` for activities, `false` for other item types), `expected_outcome` (`kind` — `'draining' | 'restorative' | 'neutral'` for activities and upcoming events, `NULL` for check-ins and daily context), `category` (`activity_logs.category` for activities, `NULL` for other item types), `is_crash_flare` (`false` for `daily_context` and `event`), `notes`.
+- `title`, `fatigue_level` (`fatigue_entries.fatigue_level` for check-ins, `NULL` for other item types), `start_fatigue_level` / `end_fatigue_level` (joined from linked `fatigue_entries` for completed activities, `NULL` for other item types), `start_fatigue_entry_id` / `end_fatigue_entry_id` (for completed activities), `times_are_estimated` (`activity_logs.times_are_estimated` for activities, `false` for other item types), `expected_outcome` (`kind` — `'draining' | 'restorative' | 'neutral'` for activities and upcoming events, `NULL` for check-ins and daily context), `category` (`activity_logs.category` for activities, `NULL` for other item types), `notes`.
 
 ### 4.2 Post-MVP Analytical Views *(Deferred to Phase 5)*
 > **Deferred Design Notice:** Per product scope, automated statistical analysis is **not part of the MVP**. The views below represent a provisional blueprint; exact formulas and grouping rules will be finalized in a dedicated design pass before Phase 5 once real-world data has been collected and reviewed via Phase 4's Printable A4 PDF Export.
 
-- **`v_daily_fatigue_summary` *(provisional)*:** Aggregates multiple check-ins per `entry_date` (`checkin_count`, `avg_fatigue`, `max_fatigue`, `min_fatigue`, time-of-day averages, `has_manual_crash`) — naturally including both standalone check-ins and activity-linked check-ins since both live in `fatigue_entries`.
+- **`v_daily_fatigue_summary` *(provisional)*:** Aggregates multiple check-ins per `entry_date` (`checkin_count`, `avg_fatigue`, `max_fatigue`, `min_fatigue`, plus optional timestamp-derived time-of-day averages) — naturally including both standalone check-ins and activity-linked check-ins since both live in `fatigue_entries`.
 - **`v_daily_context_summary` *(provisional)*:** Aggregates `daily_context_entries` per `entry_date` (distinct factor labels, template IDs, entry count) so trend charts can annotate affected days and lag queries can filter out confounding days (e.g., illness).
-- **`v_daily_with_crash_flags` *(provisional)*:** Builds on `v_daily_fatigue_summary` (joined with `v_daily_context_summary`) to compute rolling baselines, crash flags (`is_manual_crash`, `is_threshold_crash`, `is_spike_crash`, `is_crash_day`), and daily context labels. *To finalize before Phase 5:* calendar-day vs. logged-day baseline window semantics and apples-to-apples spike comparison (`avg` vs. rolling `avg`, `max` vs. rolling `max`).
+- **`v_daily_with_crash_flags` *(provisional)*:** Builds on `v_daily_fatigue_summary` (joined with `v_daily_context_summary`) to compute rolling baselines, crash flags (`is_threshold_crash`, `is_spike_crash`, `is_crash_day`), and daily context labels. *To finalize before Phase 5:* calendar-day vs. logged-day baseline window semantics and apples-to-apples spike comparison (`avg` vs. rolling `avg`, `max` vs. rolling `max`).
 - **`v_daily_activity_summary` *(provisional)*:** Aggregates daily completed activity counts by expected outcome (`draining`, `restorative`, `neutral`), total minutes, and immediate observed fatigue shifts (`end_fatigue - start_fatigue` where both check-ins are linked, `WHERE status = 'completed'`).
 - **`v_activity_lag_window` *(provisional)*:** Pairs completed activities on date `D` (including expected outcome `kind`, optional immediate shift `end_fatigue - start_fatigue`, and ending fatigue level) with fatigue outcomes and daily context flags on `D`, `D+1`, `D+2`, and `D+3`, enabling both lag correlation and expectation-vs-reality discrepancy discovery. *To finalize before Phase 5:* canonical grouping across template renames (`activity_template_id` vs. ad-hoc name), same-day duplicate activity deduplication to distinct activity-days, restorative effectiveness metrics (`D+1 − D+0` vs. non-activity baseline), and exact confounder-exclusion semantics when filtering out flagged daily factors (activity day `D` vs. full `D..D+3` window).
 

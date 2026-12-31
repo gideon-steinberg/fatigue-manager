@@ -50,9 +50,9 @@ Fatigue Manager/
 │       ├── tsconfig.json
 │       └── src/
 │           ├── index.ts
-│           ├── enums.ts             # TimeOfDay, ActivityKind, ActivityLogStatus, EventStatus, Theme
+│           ├── enums.ts             # ActivityKind, ActivityLogStatus, EventStatus, Theme
 │           ├── schemas/             # fatigue.ts, activity.ts, dailyContext.ts, event.ts, settings.ts, analytics.ts
-│           └── utils/               # locale.ts (Pacific/Auckland & en-NZ constants/formatters), timeOfDay.ts, dates.ts (DST-safe)
+│           └── utils/               # locale.ts (Pacific/Auckland & en-NZ constants/formatters), dates.ts (DST-safe)
 │
 ├── apps/
 │   ├── api/                         # Fastify + TypeScript + Drizzle ORM backend
@@ -186,7 +186,7 @@ Because Google Antigravity authors and maintains the entire codebase, the root `
    - **During feature work:** Run targeted Playwright spec(s) covering the modified feature (`pnpm test:e2e -- <spec>`).
    - **Before finishing any feature or phase (and whenever explicitly requested):** Run the full Playwright E2E suite (`pnpm test:e2e`) against freshly rebuilt test containers with strict runtime hygiene enabled (zero uncaught console/page errors or unexpected `>= 400` API responses).
 6. **New Zealand Timezone & Locale Discipline (NFR-12):**
-   - Always use `APP_TIMEZONE = 'Pacific/Auckland'` and `APP_LOCALE = 'en-NZ'` from `packages/shared` for date bucketing, time-of-day derivation, and UI formatting. Never use `en-US`, raw UTC date slicing (`toISOString().slice(0, 10)`), or hardcoded `+12`/`+13` offsets.
+   - Always use `APP_TIMEZONE = 'Pacific/Auckland'` and `APP_LOCALE = 'en-NZ'` from `packages/shared` for date bucketing and UI formatting. Never use `en-US`, raw UTC date slicing (`toISOString().slice(0, 10)`), or hardcoded `+12`/`+13` offsets.
 
 ---
 

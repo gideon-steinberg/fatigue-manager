@@ -4,7 +4,6 @@ import {
   APP_TIMEZONE,
   addCalendarDays,
   computeDurationMinutes,
-  deriveTimeOfDay,
   formatActivityTimeRange,
   formatDateHeader,
   formatDateLong,
@@ -108,20 +107,6 @@ describe('DST-safe Pacific/Auckland date & time helpers', () => {
   it('rejects invalid calendar dates in addCalendarDays', () => {
     expect(() => addCalendarDays('2026-02-30', 1)).toThrow(RangeError);
     expect(() => addCalendarDays('30-12-2026', 1)).toThrow(RangeError);
-  });
-});
-
-describe('deriveTimeOfDay (Pacific/Auckland wall-clock)', () => {
-  // Using NZDT (UTC+13) date 2026-12-30
-  it('classifies all time-of-day boundary hours accurately', () => {
-    expect(deriveTimeOfDay(new Date('2026-12-29T15:59:00.000Z'))).toBe('night'); // 04:59 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-29T16:00:00.000Z'))).toBe('morning'); // 05:00 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-29T22:59:00.000Z'))).toBe('morning'); // 11:59 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-29T23:00:00.000Z'))).toBe('afternoon'); // 12:00 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-30T03:59:00.000Z'))).toBe('afternoon'); // 16:59 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-30T04:00:00.000Z'))).toBe('evening'); // 17:00 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-30T07:59:00.000Z'))).toBe('evening'); // 20:59 NZDT
-    expect(deriveTimeOfDay(new Date('2026-12-30T08:00:00.000Z'))).toBe('night'); // 21:00 NZDT
   });
 });
 

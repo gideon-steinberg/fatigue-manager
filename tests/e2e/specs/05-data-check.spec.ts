@@ -70,27 +70,27 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
 
     // 1. Seed retroactive check-ins & activities with chronological anomalies:
     // - Activity 1 ("Retro walk", estimated times 10:00–11:00 on twoDaysAgo):
-    //   links evening check-in as START and morning check-in as END (start after end + time conflict!)
+    //   links 18:00 check-in as START and 09:30 check-in as END (start after end + time conflict!)
     // - Activity 2 ("Overlapping errands", 10:30–11:30 on twoDaysAgo):
     //   overlaps Activity 1 AND links a check-in dated threeDaysAgo (date mismatch!)
-    const eveningCheckIn = (await (
+    const lateCheckIn = (await (
       await request.post('/api/v1/fatigue-entries', {
         data: {
           fatigueLevel: 7,
           entryDate: twoDaysAgo,
-          timeOfDay: 'evening',
-          notes: 'Evening fatigue',
+          occurredAt: nzToIso(twoDaysAgo, '18:00'),
+          notes: 'Late fatigue',
         },
       })
     ).json()) as { id: string };
 
-    const morningCheckIn = (await (
+    const earlyCheckIn = (await (
       await request.post('/api/v1/fatigue-entries', {
         data: {
           fatigueLevel: 4,
           entryDate: twoDaysAgo,
-          timeOfDay: 'morning',
-          notes: 'Morning fatigue',
+          occurredAt: nzToIso(twoDaysAgo, '09:30'),
+          notes: 'Early fatigue',
         },
       })
     ).json()) as { id: string };
@@ -100,7 +100,7 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
         data: {
           fatigueLevel: 6,
           entryDate: threeDaysAgo,
-          timeOfDay: 'morning',
+          occurredAt: nzToIso(threeDaysAgo, '09:00'),
           notes: 'Wrong day check-in',
         },
       })
@@ -115,8 +115,8 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
           startedAt: nzToIso(twoDaysAgo, '10:00'),
           endedAt: nzToIso(twoDaysAgo, '11:00'),
           timesAreEstimated: true,
-          startFatigueCheckIn: { mode: 'existing', fatigueEntryId: eveningCheckIn.id },
-          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: morningCheckIn.id },
+          startFatigueCheckIn: { mode: 'existing', fatigueEntryId: lateCheckIn.id },
+          endFatigueCheckIn: { mode: 'existing', fatigueEntryId: earlyCheckIn.id },
         },
       })
     ).json()) as { activity: { id: string } };
@@ -159,7 +159,7 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
     await dateMismatchCard.getByTestId(`data-check-edit-fatigue-${wrongDayCheckIn.id}`).click();
     await expect(page.getByTestId('edit-fatigue-modal')).toBeVisible();
     await page.getByLabel('Edit fatigue date').fill(twoDaysAgo);
-    await page.getByLabel('Edit fatigue time of day').selectOption('evening');
+    await page.getByLabel('Edit fatigue time', { exact: true }).fill('19:30');
     await page.getByTestId('save-edit-fatigue').click();
     await expect(list.locator('[data-issue-code="checkin_date_mismatch"]')).toHaveCount(0);
 
@@ -169,7 +169,6 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
     await expect(page.getByTestId('edit-activity-modal')).toBeVisible();
     await page.getByLabel('Edit activity start time').fill('18:30');
     await page.getByLabel('Edit activity end time').fill('19:30');
-    await page.getByLabel('Edit activity time of day').selectOption('evening');
     await expect(page.getByTestId('edit-activity-auto-duration')).toContainText(
       'Auto-calculated duration: 60 min',
     );
@@ -178,18 +177,16 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
 
     // 6. Fix Issue C (start check-in after end check-in & time conflict on "Retro walk"):
     // Open EditActivityModal on Retro walk directly from the order issue card, extend end time to 18:00
-    // (spanning morning -> evening) and swap start/end check-ins so morningCheckIn is start and eveningCheckIn is end
+    // and swap start/end check-ins so 09:30 (earlyCheckIn) is start and 18:00 (lateCheckIn) is end
     const orderCard = list.locator('[data-issue-code="start_checkin_after_end_checkin"]');
     await orderCard.getByTestId(`data-check-edit-activity-${act1.activity.id}`).click();
     const editModal = page.getByTestId('edit-activity-modal');
     await expect(editModal).toBeVisible();
     await editModal.getByLabel('Edit activity end time').fill('18:00');
     await editModal.getByTestId('edit-activity-start-checkin-mode-none').click();
-    await editModal.getByTestId(`edit-activity-end-checkin-existing-${eveningCheckIn.id}`).click();
+    await editModal.getByTestId(`edit-activity-end-checkin-existing-${lateCheckIn.id}`).click();
     await editModal.getByTestId('edit-activity-start-checkin-mode-existing').click();
-    await editModal
-      .getByTestId(`edit-activity-start-checkin-existing-${morningCheckIn.id}`)
-      .click();
+    await editModal.getByTestId(`edit-activity-start-checkin-existing-${earlyCheckIn.id}`).click();
     await page.getByTestId('save-edit-activity').click();
 
     // 7. All issues should clear immediately into the calm all-clear state and persist across full reload
@@ -211,7 +208,6 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
           fatigueLevel: 6,
           entryDate: todayNz,
           occurredAt: nzToIso(todayNz, '10:00'),
-          timeOfDay: 'morning',
         },
       })
     ).json()) as { id: string };
@@ -257,27 +253,36 @@ test.describe('Phase 1.6 — Chronological Data Checker (/data-check, FR-3, FR-7
     await page.getByRole('link', { name: 'Data Check', exact: true }).click();
     await expect(page.getByTestId('data-check-all-clear')).toBeVisible();
 
-    // Now create a standalone check-in with mismatched occurredAt vs timeOfDay (09:30 tagged Evening)
-    // and repair it directly from /data-check using EditFatigueModal's time field
-    const mismatchEntry = (await (
+    // Now create an activity (14:00-15:00) whose ending check-in occurred at 13:00 (before start)
+    // and repair the check-in's occurredAt directly from /data-check using EditFatigueModal's time field
+    const tooEarlyEnd = (await (
       await request.post('/api/v1/fatigue-entries', {
         data: {
           fatigueLevel: 5,
           entryDate: todayNz,
-          occurredAt: nzToIso(todayNz, '09:30'),
-          timeOfDay: 'evening',
+          occurredAt: nzToIso(todayNz, '13:00'),
           notes: 'Needs time fix',
         },
       })
     ).json()) as { id: string };
 
+    await request.post('/api/v1/activity-logs', {
+      data: {
+        activityName: 'Afternoon Errands',
+        kind: 'draining',
+        activityDate: todayNz,
+        startedAt: nzToIso(todayNz, '14:00'),
+        endedAt: nzToIso(todayNz, '15:00'),
+        endFatigueCheckIn: { mode: 'existing', fatigueEntryId: tooEarlyEnd.id },
+      },
+    });
+
     await page.getByTestId('data-check-refresh-btn').click();
-    const mismatchCard = page.locator('[data-issue-code="fatigue_time_of_day_mismatch"]');
-    await expect(mismatchCard).toBeVisible();
-    await mismatchCard.getByTestId(`data-check-edit-fatigue-${mismatchEntry.id}`).click();
+    const conflictCard = page.locator('[data-issue-code="checkin_time_conflicts_with_activity"]');
+    await expect(conflictCard).toBeVisible();
+    await conflictCard.getByTestId(`data-check-edit-fatigue-${tooEarlyEnd.id}`).click();
     await expect(page.getByTestId('edit-fatigue-modal')).toBeVisible();
-    await page.getByLabel('Edit fatigue time', { exact: true }).fill('18:30');
-    await expect(page.getByLabel('Edit fatigue time of day')).toHaveValue('evening');
+    await page.getByLabel('Edit fatigue time', { exact: true }).fill('15:00');
     await page.getByTestId('save-edit-fatigue').click();
 
     await expect(page.getByTestId('data-check-all-clear')).toBeVisible();

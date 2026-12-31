@@ -10,9 +10,7 @@ import {
   ListFatigueEntriesQuerySchema,
   UpdateFatigueEntrySchema,
   UuidSchema,
-  deriveTimeOfDay,
   getNzDateString,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import { activityLogs, fatigueEntries } from '../db/schema.js';
@@ -56,16 +54,13 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
       },
     },
     async (request) => {
-      const { from, to, crashOnly } = request.query;
+      const { from, to } = request.query;
       const conditions: SQL[] = [];
       if (from) {
         conditions.push(gte(fatigueEntries.entryDate, from));
       }
       if (to) {
         conditions.push(lte(fatigueEntries.entryDate, to));
-      }
-      if (crashOnly === 'true') {
-        conditions.push(eq(fatigueEntries.isCrashFlare, true));
       }
 
       const rows = await opts.db
@@ -106,11 +101,9 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
       const body = request.body;
       const now = new Date();
       const todayNz = getNzDateString(now);
-      const nowTod = deriveTimeOfDay(now);
 
       let entryDate: string;
       let occurredAt: Date | null;
-      let timeOfDay: TimeOfDay;
 
       if (body.occurredAt !== undefined && body.occurredAt !== null) {
         const parsed = new Date(body.occurredAt);
@@ -128,14 +121,12 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
             );
         }
         occurredAt = parsed;
-        timeOfDay = body.timeOfDay ?? deriveTimeOfDay(parsed);
       } else {
         entryDate = body.entryDate ?? todayNz;
-        timeOfDay = body.timeOfDay ?? nowTod;
         if (body.occurredAt === null) {
           occurredAt = null;
         } else {
-          occurredAt = entryDate === todayNz && timeOfDay === nowTod ? now : null;
+          occurredAt = entryDate === todayNz ? now : null;
         }
       }
 
@@ -144,9 +135,7 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
         .values({
           entryDate,
           occurredAt,
-          timeOfDay,
           fatigueLevel: body.fatigueLevel,
-          isCrashFlare: body.isCrashFlare ?? false,
           notes: normalizeOptionalText(body.notes),
         })
         .returning();
@@ -212,14 +201,8 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
       ) {
         updates.occurredAt = null;
       }
-      if (body.timeOfDay !== undefined) {
-        updates.timeOfDay = body.timeOfDay;
-      }
       if (body.fatigueLevel !== undefined) {
         updates.fatigueLevel = body.fatigueLevel;
-      }
-      if (body.isCrashFlare !== undefined) {
-        updates.isCrashFlare = body.isCrashFlare;
       }
       if (body.notes !== undefined) {
         updates.notes = normalizeOptionalText(body.notes);

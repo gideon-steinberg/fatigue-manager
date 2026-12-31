@@ -179,7 +179,7 @@ export function DailyFactorsTab() {
             role="alert"
             data-testid="daily-factor-form-error"
             className="text-xs font-medium"
-            style={{ color: 'var(--accent-crash)' }}
+            style={{ color: 'var(--accent-error)' }}
           >
             {formError}
           </p>
@@ -231,7 +231,7 @@ export function DailyFactorsTab() {
             role="alert"
             data-testid="daily-factor-action-error"
             className="mt-3 text-xs font-medium"
-            style={{ color: 'var(--accent-crash)' }}
+            style={{ color: 'var(--accent-error)' }}
           >
             {actionError}
           </p>

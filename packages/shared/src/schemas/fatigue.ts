@@ -1,7 +1,6 @@
 import { z } from 'zod';
-import { TimeOfDaySchema } from '../enums.js';
 import { getNzDateString } from '../utils/dates.js';
-import { BooleanQueryParamSchema, IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
+import { IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
 
 export const FatigueLevelSchema = z
   .number()
@@ -26,9 +25,7 @@ export const LinkedFatigueSummarySchema = z.object({
   entryDate: IsoDateSchema,
   recordedAt: IsoDateTimeSchema,
   occurredAt: IsoDateTimeSchema.nullable(),
-  timeOfDay: TimeOfDaySchema,
   fatigueLevel: FatigueLevelSchema,
-  isCrashFlare: z.boolean(),
   notes: z.string().nullable(),
 });
 
@@ -39,9 +36,7 @@ export const FatigueEntrySchema = z.object({
   entryDate: IsoDateSchema,
   recordedAt: IsoDateTimeSchema,
   occurredAt: IsoDateTimeSchema.nullable(),
-  timeOfDay: TimeOfDaySchema,
   fatigueLevel: FatigueLevelSchema,
-  isCrashFlare: z.boolean(),
   notes: z.string().nullable(),
   linkedActivities: z.array(LinkedActivityRefSchema),
   createdAt: IsoDateTimeSchema,
@@ -59,7 +54,6 @@ export type FatigueEntriesResponse = z.infer<typeof FatigueEntriesResponseSchema
 export const ListFatigueEntriesQuerySchema = z.object({
   from: IsoDateSchema.optional(),
   to: IsoDateSchema.optional(),
-  crashOnly: BooleanQueryParamSchema.optional(),
 });
 
 export type ListFatigueEntriesQuery = z.infer<typeof ListFatigueEntriesQuerySchema>;
@@ -86,8 +80,6 @@ export const CreateFatigueEntrySchema = z
     fatigueLevel: FatigueLevelSchema,
     entryDate: IsoDateSchema.optional(),
     occurredAt: IsoDateTimeSchema.nullable().optional(),
-    timeOfDay: TimeOfDaySchema.optional(),
-    isCrashFlare: z.boolean().optional().default(false),
     notes: z.string().trim().max(2000).nullable().optional(),
   })
   .superRefine((data, ctx) => {
@@ -100,9 +92,7 @@ export const UpdateFatigueEntrySchema = z
   .object({
     entryDate: IsoDateSchema.optional(),
     occurredAt: IsoDateTimeSchema.nullable().optional(),
-    timeOfDay: TimeOfDaySchema.optional(),
     fatigueLevel: FatigueLevelSchema.optional(),
-    isCrashFlare: z.boolean().optional(),
     notes: z.string().trim().max(2000).nullable().optional(),
   })
   .superRefine((data, ctx) => {

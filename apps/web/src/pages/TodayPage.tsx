@@ -10,7 +10,6 @@ import {
   type ActivityLog,
   type DailyContextEntry,
   type FatigueEntry,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
 import {
@@ -34,32 +33,16 @@ import { EditActivityModal } from '../components/EditActivityModal';
 import { EditFatigueModal } from '../components/EditFatigueModal';
 import { useToast } from '../components/ToastProvider';
 
-const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
-
-const TIME_OF_DAY_ORDER: Record<TimeOfDay, number> = {
-  morning: 1,
-  afternoon: 2,
-  evening: 3,
-  night: 4,
-};
-
 type FeedItem =
   | {
       type: 'fatigue';
       sortKey: number;
-      fallbackRank: number;
       createdMs: number;
       entry: FatigueEntry;
     }
   | {
       type: 'activity';
       sortKey: number;
-      fallbackRank: number;
       createdMs: number;
       log: ActivityLog;
     };
@@ -121,7 +104,6 @@ export function TodayPage() {
       items.push({
         type: 'fatigue',
         sortKey: entry.occurredAt ? new Date(entry.occurredAt).getTime() : Number.MAX_SAFE_INTEGER,
-        fallbackRank: TIME_OF_DAY_ORDER[entry.timeOfDay],
         createdMs: new Date(entry.createdAt).getTime(),
         entry,
       });
@@ -130,7 +112,6 @@ export function TodayPage() {
       items.push({
         type: 'activity',
         sortKey: log.startedAt ? new Date(log.startedAt).getTime() : Number.MAX_SAFE_INTEGER,
-        fallbackRank: log.timeOfDay ? TIME_OF_DAY_ORDER[log.timeOfDay] : 5,
         createdMs: new Date(log.createdAt).getTime(),
         log,
       });
@@ -138,9 +119,6 @@ export function TodayPage() {
     return items.sort((a, b) => {
       if (a.sortKey !== b.sortKey) {
         return a.sortKey - b.sortKey;
-      }
-      if (a.fallbackRank !== b.fallbackRank) {
-        return a.fallbackRank - b.fallbackRank;
       }
       if (a.type === 'fatigue' && b.type === 'activity') {
         if (b.log.startFatigueEntryId === a.entry.id) {
@@ -507,7 +485,7 @@ export function TodayPage() {
               </button>
             </div>
             {contextError && (
-              <p role="alert" className="text-xs" style={{ color: 'var(--accent-crash)' }}>
+              <p role="alert" className="text-xs" style={{ color: 'var(--accent-error)' }}>
                 {contextError}
               </p>
             )}
@@ -537,9 +515,9 @@ export function TodayPage() {
             data-testid="today-feed-error"
             className="mt-3 flex items-start justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs"
             style={{
-              backgroundColor: 'var(--accent-crash-soft)',
-              borderColor: 'var(--accent-crash)',
-              color: 'var(--accent-crash)',
+              backgroundColor: 'var(--accent-error-soft)',
+              borderColor: 'var(--accent-error)',
+              color: 'var(--accent-error)',
             }}
           >
             <span>{feedError}</span>
@@ -583,7 +561,7 @@ export function TodayPage() {
                           className="w-28 shrink-0 font-mono text-xs"
                           style={{ color: 'var(--text-secondary)' }}
                         >
-                          {clockTime ?? TIME_OF_DAY_LABELS[entry.timeOfDay]}
+                          {clockTime ?? '—'}
                         </span>
                         <span
                           className="rounded-md px-2 py-0.5 text-xs font-semibold"
@@ -594,23 +572,6 @@ export function TodayPage() {
                         >
                           Fatigue {entry.fatigueLevel}
                         </span>
-                        {clockTime && (
-                          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                            ({TIME_OF_DAY_LABELS[entry.timeOfDay]})
-                          </span>
-                        )}
-                        {entry.isCrashFlare && (
-                          <span
-                            className="rounded-full border px-2 py-0.5 text-xs font-semibold"
-                            style={{
-                              backgroundColor: 'var(--accent-crash-soft)',
-                              borderColor: 'var(--accent-crash)',
-                              color: 'var(--accent-crash)',
-                            }}
-                          >
-                            Crash / PEM
-                          </span>
-                        )}
                         {entry.linkedActivities.map((ref) => (
                           <span
                             key={`${ref.activityLogId}-${ref.role}`}
@@ -667,8 +628,7 @@ export function TodayPage() {
                 log.endedAt,
                 log.timesAreEstimated,
               );
-              const timeLabel =
-                timeRange ?? (log.timeOfDay ? TIME_OF_DAY_LABELS[log.timeOfDay] : '—');
+              const timeLabel = timeRange ?? '—';
 
               return (
                 <li

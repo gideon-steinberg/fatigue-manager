@@ -245,7 +245,7 @@ export function ActivityLibraryTab() {
             role="alert"
             data-testid="activity-template-form-error"
             className="text-xs font-medium"
-            style={{ color: 'var(--accent-crash)' }}
+            style={{ color: 'var(--accent-error)' }}
           >
             {formError}
           </p>
@@ -312,7 +312,7 @@ export function ActivityLibraryTab() {
             role="alert"
             data-testid="activity-template-action-error"
             className="mt-3 text-xs font-medium"
-            style={{ color: 'var(--accent-crash)' }}
+            style={{ color: 'var(--accent-error)' }}
           >
             {actionError}
           </p>

@@ -358,7 +358,7 @@ export function FinishActivityModal({
             <span
               data-testid="finish-auto-duration"
               style={{
-                color: computedPreview.error ? 'var(--accent-crash)' : 'var(--text-secondary)',
+                color: computedPreview.error ? 'var(--accent-error)' : 'var(--text-secondary)',
               }}
             >
               {computedPreview.minutes !== null
@@ -431,7 +431,7 @@ export function FinishActivityModal({
             <p
               role="alert"
               className="text-xs font-medium"
-              style={{ color: 'var(--accent-crash)' }}
+              style={{ color: 'var(--accent-error)' }}
             >
               {errorMessage}
             </p>

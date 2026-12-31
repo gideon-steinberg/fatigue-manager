@@ -18,8 +18,8 @@
   --accent-neutral-soft: #eef2f6;
   --accent-context: #665f8e;
   --accent-context-soft: #f0eef7;
-  --accent-crash: #a8485b;
-  --accent-crash-soft: #faedf0;
+  --accent-error: #a8485b;
+  --accent-error-soft: #faedf0;
   --fatigue-low: #3f7d6b;
   --fatigue-low-soft: #e8f3ef;
   --fatigue-mid: #9c6f2e;
@@ -46,8 +46,8 @@
   --accent-neutral-soft: #252f3c;
   --accent-context: #a69fd1;
   --accent-context-soft: #292638;
-  --accent-crash: #e28698;
-  --accent-crash-soft: #3a222a;
+  --accent-error: #e28698;
+  --accent-error-soft: #3a222a;
   --fatigue-low: #6eb39d;
   --fatigue-low-soft: #1e332d;
   --fatigue-mid: #d6ad69;

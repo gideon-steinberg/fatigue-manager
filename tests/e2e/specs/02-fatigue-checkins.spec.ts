@@ -53,37 +53,45 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     expect(data.items).toHaveLength(0);
   });
 
-  test('logs multiple check-ins with crash flag & notes, edits and deletes on /today, and persists across reload', async ({
+  test('logs multiple check-ins with notes (no crash/PEM or time-of-day inputs), edits and deletes on /today, and persists across reload', async ({
     page,
   }) => {
     await page.goto('/');
 
-    // First check-in: level 4, no crash
+    // Neither Crash / PEM flare nor Time of day inputs exist
+    await expect(page.getByLabel(/crash|pem/i)).toHaveCount(0);
+    await page.getByTestId('fatigue-date-toggle').click();
+    await expect(page.getByLabel(/time of day/i)).toHaveCount(0);
+    await page.getByTestId('fatigue-date-toggle').click();
+
+    // First check-in: level 4
     await page.getByTestId('fatigue-level-4').click();
-    await page.getByLabel('Fatigue notes').fill('Steady morning');
+    await page.getByLabel('Fatigue notes').fill('Steady start');
     await page.getByTestId('submit-fatigue-entry').click();
     await expect(page.getByTestId('toast-banner')).toContainText('Fatigue 4 saved');
 
-    // Second check-in: level 8, Crash / PEM flare, manual timeOfDay override
+    // Second check-in: level 8 with explicit time
     await page.getByTestId('fatigue-level-8').click();
-    await page.getByLabel('Crash / PEM flare').check();
     await page.getByTestId('fatigue-date-toggle').click();
-    await page.getByLabel('Time of day').selectOption('evening');
+    await page.getByLabel('Check-in time').fill('19:30');
     await page.getByLabel('Fatigue notes').fill('Sensory overload');
     await page.getByTestId('submit-fatigue-entry').click();
     await expect(page.getByTestId('toast-banner')).toContainText('Fatigue 8 saved');
 
-    // Navigate to /today and verify both entries appear
+    // Navigate to /today and verify both entries appear without Crash / PEM or time-of-day bucket labels
     await page.getByRole('link', { name: 'Today' }).click();
     await expect(page.getByTestId('today-log-feed')).toContainText('Fatigue 4');
-    await expect(page.getByTestId('today-log-feed')).toContainText('Steady morning');
+    await expect(page.getByTestId('today-log-feed')).toContainText('Steady start');
     await expect(page.getByTestId('today-log-feed')).toContainText('Fatigue 8');
-    await expect(page.getByTestId('today-log-feed')).toContainText('Crash / PEM');
+    await expect(page.getByTestId('today-log-feed')).toContainText('19:30');
+    await expect(page.getByTestId('today-log-feed')).not.toContainText('Crash / PEM');
     await expect(page.getByTestId('today-log-feed')).toContainText('Sensory overload');
 
-    // Edit the first entry on /today
+    // Edit the first entry on /today (modal also has no time-of-day or crash inputs)
     const firstEditBtn = page.getByRole('button', { name: 'Edit fatigue check-in' }).first();
     await firstEditBtn.click();
+    await expect(page.getByLabel(/time of day/i)).toHaveCount(0);
+    await expect(page.getByLabel(/crash|pem/i)).toHaveCount(0);
     await page.getByLabel('Edit fatigue level').selectOption('5');
     await page.getByLabel('Edit fatigue notes').fill('Updated note');
     const patchPromise = page.waitForResponse(
@@ -124,8 +132,7 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     await page.getByTestId('fatigue-level-6').click();
     await page.getByTestId('fatigue-date-toggle').click();
     await page.getByLabel('Check-in date').fill(yesterdayNz);
-    await page.getByLabel('Time of day').selectOption('morning');
-    await page.getByLabel('Fatigue notes').fill('Retroactive morning entry');
+    await page.getByLabel('Fatigue notes').fill('Retroactive entry');
 
     const createPromise = page.waitForResponse(
       (res) => res.url().includes('/api/v1/fatigue-entries') && res.request().method() === 'POST',
@@ -134,17 +141,17 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     const created = (await (await createPromise).json()) as {
       entryDate: string;
       recordedAt: string;
-      timeOfDay: string;
+      occurredAt: string | null;
     };
 
     expect(created.entryDate).toBe(yesterdayNz);
-    expect(created.timeOfDay).toBe('morning');
+    expect(created.occurredAt).toBeNull();
     // recordedAt audit timestamp is stamped for today (may validly disagree with retroactive entryDate)
     expect(created.recordedAt).toBeTruthy();
 
     // Retroactive entry belongs to yesterday, so /today stays clean
     await page.getByRole('link', { name: 'Today' }).click();
-    await expect(page.getByTestId('today-log-feed')).not.toContainText('Retroactive morning entry');
+    await expect(page.getByTestId('today-log-feed')).not.toContainText('Retroactive entry');
 
     // Querying API by yesterday returns it accurately
     const yestRes = await request.get(
@@ -152,7 +159,7 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     );
     const yestData = (await yestRes.json()) as { items: Array<{ notes: string }> };
     expect(yestData.items).toHaveLength(1);
-    expect(yestData.items[0]?.notes).toBe('Retroactive morning entry');
+    expect(yestData.items[0]?.notes).toBe('Retroactive entry');
   });
 
   test('blocks deleting an activity ending check-in (409) while allowing deletion of a starting check-in', async ({
@@ -227,8 +234,7 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     await page.getByTestId('fatigue-level-6').click();
     await page.getByTestId('fatigue-date-toggle').click();
     await page.getByLabel('Check-in time').fill('14:30');
-    await expect(page.getByLabel('Time of day')).toHaveValue('afternoon');
-    await page.getByLabel('Fatigue notes').fill('Afternoon check-in');
+    await page.getByLabel('Fatigue notes').fill('Later check-in');
     await page.getByTestId('submit-fatigue-entry').click();
     await expect(page.getByTestId('toast-banner')).toContainText('Fatigue 6 saved');
 
@@ -236,8 +242,7 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     await page.getByTestId('fatigue-level-3').click();
     await page.getByTestId('fatigue-date-toggle').click();
     await page.getByLabel('Check-in time').fill('08:15');
-    await expect(page.getByLabel('Time of day')).toHaveValue('morning');
-    await page.getByLabel('Fatigue notes').fill('Early morning check-in');
+    await page.getByLabel('Fatigue notes').fill('Early check-in');
     await page.getByTestId('submit-fatigue-entry').click();
     await expect(page.getByTestId('toast-banner')).toContainText('Fatigue 3 saved');
 
@@ -245,26 +250,26 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     const feedItems = page.locator('[data-testid="today-log-feed"] ul > li');
     await expect(feedItems).toHaveCount(2);
     await expect(feedItems.nth(0)).toContainText('08:15');
-    await expect(feedItems.nth(0)).toContainText('Early morning check-in');
+    await expect(feedItems.nth(0)).toContainText('Early check-in');
     await expect(feedItems.nth(1)).toContainText('14:30');
-    await expect(feedItems.nth(1)).toContainText('Afternoon check-in');
+    await expect(feedItems.nth(1)).toContainText('Later check-in');
 
-    // Edit the 08:15 entry to 16:00 -> should move BELOW 14:30 and auto-sync to Afternoon
+    // Edit the 08:15 entry to 16:00 -> should move BELOW 14:30
     await feedItems.nth(0).getByRole('button', { name: 'Edit fatigue check-in' }).click();
     await expect(page.getByTestId('edit-fatigue-modal')).toBeVisible();
     await page.getByLabel('Edit fatigue time', { exact: true }).fill('16:00');
-    await expect(page.getByLabel('Edit fatigue time of day')).toHaveValue('afternoon');
     await page.getByTestId('save-edit-fatigue').click();
 
     await expect(feedItems.nth(0)).toContainText('14:30');
     await expect(feedItems.nth(1)).toContainText('16:00');
-    await expect(feedItems.nth(1)).toContainText('Early morning check-in');
+    await expect(feedItems.nth(1)).toContainText('Early check-in');
 
-    // Clear the time on that entry -> displays bucket only (Afternoon, no 16:00)
+    // Clear the time on that entry -> displays untimed marker (—, no 16:00, no time-of-day label)
     await feedItems.nth(1).getByRole('button', { name: 'Edit fatigue check-in' }).click();
     await page.getByTestId('clear-edit-fatigue-time').click();
     await page.getByTestId('save-edit-fatigue').click();
     await expect(feedItems.nth(1)).not.toContainText('16:00');
-    await expect(feedItems.nth(1)).toContainText('Afternoon');
+    await expect(feedItems.nth(1)).toContainText('—');
+    await expect(feedItems.nth(1)).not.toContainText('Afternoon');
   });
 });

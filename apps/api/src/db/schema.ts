@@ -33,27 +33,18 @@ export const fatigueEntries = pgTable(
     entryDate: date('entry_date', { mode: 'string' }).notNull(),
     recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
     occurredAt: timestamp('occurred_at', { withTimezone: true }),
-    timeOfDay: text('time_of_day').notNull(),
     fatigueLevel: smallint('fatigue_level').notNull(),
-    isCrashFlare: boolean('is_crash_flare').notNull().default(false),
     notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    check(
-      'chk_fatigue_entries_time_of_day',
-      sql`${table.timeOfDay} IN ('morning', 'afternoon', 'evening', 'night')`,
-    ),
     check('chk_fatigue_entries_level', sql`${table.fatigueLevel} BETWEEN 1 AND 10`),
     index('idx_fatigue_entries_date_occurred').on(
       sql`${table.entryDate} DESC`,
       sql`${table.occurredAt} DESC NULLS LAST`,
       sql`${table.recordedAt} DESC`,
     ),
-    index('idx_fatigue_entries_crash')
-      .on(table.entryDate)
-      .where(sql`${table.isCrashFlare} = true`),
   ],
 );
 
@@ -98,7 +89,6 @@ export const activityLogs = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true }),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     timesAreEstimated: boolean('times_are_estimated').notNull().default(false),
-    timeOfDay: text('time_of_day'),
     activityTemplateId: uuid('activity_template_id').references(() => activityTemplates.id, {
       onDelete: 'set null',
     }),
@@ -121,10 +111,6 @@ export const activityLogs = pgTable(
     check('chk_activity_logs_status', sql`${table.status} IN ('in_progress', 'completed')`),
     check('chk_activity_logs_name_nonempty', sql`length(trim(${table.activityName})) > 0`),
     check('chk_activity_logs_kind', sql`${table.kind} IN ('draining', 'restorative', 'neutral')`),
-    check(
-      'chk_activity_logs_time_of_day',
-      sql`${table.timeOfDay} IS NULL OR ${table.timeOfDay} IN ('morning', 'afternoon', 'evening', 'night')`,
-    ),
     check(
       'chk_activity_logs_duration',
       sql`${table.durationMinutes} IS NULL OR ${table.durationMinutes} > 0`,

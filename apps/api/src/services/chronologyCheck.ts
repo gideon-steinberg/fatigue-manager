@@ -1,50 +1,19 @@
 import { and, desc, eq, gte, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import {
-  deriveTimeOfDay,
   formatActivityTimeRange,
   formatDateShort,
   formatTime24h,
   getNzDateString,
-  getNzTimeParts,
   type ActivityLog,
   type ChronologyCheckQuery,
   type ChronologyCheckResponse,
   type ChronologyIssue,
   type FatigueEntry,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import { activityLogs, fatigueEntries } from '../db/schema.js';
 import { serializeFatigueEntry } from '../db/serializers.js';
 import { fetchLinkedActivitiesByFatigueIds, hydrateActivityLogs } from './activityCheckIns.js';
-
-const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
-
-function timeOfDayRank(tod: TimeOfDay, earlyMorningNight = false): number {
-  switch (tod) {
-    case 'morning':
-      return 1;
-    case 'afternoon':
-      return 2;
-    case 'evening':
-      return 3;
-    case 'night':
-      return earlyMorningNight ? 0 : 4;
-  }
-}
-
-function isEarlyMorningIso(iso: string | null | undefined): boolean {
-  if (!iso) {
-    return false;
-  }
-  const { hour } = getNzTimeParts(new Date(iso));
-  return hour < 5;
-}
 
 function hasValidSameDayOccurredAt(entry: {
   entryDate: string;
@@ -57,11 +26,10 @@ function hasValidSameDayOccurredAt(entry: {
 
 function formatCheckInWhen(entry: FatigueEntry): string {
   const datePart = formatDateShort(entry.entryDate);
-  const todPart = TIME_OF_DAY_LABELS[entry.timeOfDay];
   if (entry.occurredAt) {
-    return `${datePart}, ${formatTime24h(entry.occurredAt)} (${todPart})`;
+    return `${datePart}, ${formatTime24h(entry.occurredAt)}`;
   }
-  return `${datePart} (${todPart})`;
+  return datePart;
 }
 
 export interface EvaluateChronologyInput {
@@ -131,25 +99,7 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
       });
     }
 
-    // 2. Activity timeOfDay vs startedAt mismatch
-    if (activity.startedAt && activity.timeOfDay && startMatchesActivityDate) {
-      const derivedStartTod = deriveTimeOfDay(new Date(activity.startedAt));
-      if (derivedStartTod !== activity.timeOfDay) {
-        issues.push({
-          id: `activity_time_of_day_mismatch:${activity.id}`,
-          code: 'activity_time_of_day_mismatch',
-          severity: 'warning',
-          date: activity.activityDate,
-          title: 'Activity time of day disagrees with start time',
-          message: `"${activity.activityName}" starts at ${formatTime24h(activity.startedAt)} (${TIME_OF_DAY_LABELS[derivedStartTod]}), but is tagged as ${TIME_OF_DAY_LABELS[activity.timeOfDay]}.`,
-          timesAreEstimated: activity.timesAreEstimated,
-          activities: [activity],
-          fatigueEntries: [],
-        });
-      }
-    }
-
-    // 3. Linked check-in date mismatches
+    // 2. Linked check-in date mismatches
     if (startEntry && startEntry.entryDate !== activity.activityDate) {
       issues.push({
         id: `checkin_date_mismatch:${activity.id}:start:${startEntry.id}`,
@@ -178,32 +128,18 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
       });
     }
 
-    // 4. Start check-in after end check-in
+    // 3. Start check-in after end check-in
     if (startEntry && endEntry) {
-      const earlyStart = isEarlyMorningIso(startEntry.occurredAt ?? activity.startedAt);
-      const earlyEnd = isEarlyMorningIso(
-        endEntry.occurredAt ?? activity.endedAt ?? activity.startedAt,
-      );
-
       let startAfterEnd = false;
       if (startEntry.entryDate > endEntry.entryDate) {
         startAfterEnd = true;
-      } else if (startEntry.entryDate === endEntry.entryDate) {
-        if (hasValidSameDayOccurredAt(startEntry) && hasValidSameDayOccurredAt(endEntry)) {
-          const startOccurredMs = new Date(startEntry.occurredAt!).getTime();
-          const endOccurredMs = new Date(endEntry.occurredAt!).getTime();
-          if (startOccurredMs > endOccurredMs) {
-            startAfterEnd = true;
-          } else if (startOccurredMs === endOccurredMs) {
-            startAfterEnd =
-              timeOfDayRank(startEntry.timeOfDay, earlyStart) >
-              timeOfDayRank(endEntry.timeOfDay, earlyEnd);
-          }
-        } else {
-          startAfterEnd =
-            timeOfDayRank(startEntry.timeOfDay, earlyStart) >
-            timeOfDayRank(endEntry.timeOfDay, earlyEnd);
-        }
+      } else if (
+        startEntry.entryDate === endEntry.entryDate &&
+        hasValidSameDayOccurredAt(startEntry) &&
+        hasValidSameDayOccurredAt(endEntry)
+      ) {
+        startAfterEnd =
+          new Date(startEntry.occurredAt!).getTime() > new Date(endEntry.occurredAt!).getTime();
       }
 
       if (startAfterEnd) {
@@ -221,70 +157,56 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
       }
     }
 
-    // 5. Linked check-in time conflicts with activity start/end times
+    // 4. Linked check-in time conflicts with activity start/end times
     if (activity.startedAt && !hasTimestampDateMismatch) {
       const activityStartMs = new Date(activity.startedAt).getTime();
       const activityEndMs = activity.endedAt ? new Date(activity.endedAt).getTime() : null;
-      const startTod = deriveTimeOfDay(new Date(activity.startedAt));
-      const endTod = activity.endedAt ? deriveTimeOfDay(new Date(activity.endedAt)) : startTod;
-      const earlyStart = isEarlyMorningIso(activity.startedAt);
-      const earlyEnd = isEarlyMorningIso(activity.endedAt ?? activity.startedAt);
       const timeRangeText =
         formatActivityTimeRange(activity.startedAt, activity.endedAt, activity.timesAreEstimated) ??
         formatTime24h(activity.startedAt);
 
-      if (startEntry && startEntry.entryDate === activity.activityDate) {
-        const startCheckInEarly = isEarlyMorningIso(startEntry.occurredAt ?? activity.startedAt);
-        const startTodAfterActivity =
-          timeOfDayRank(startEntry.timeOfDay, startCheckInEarly) > timeOfDayRank(endTod, earlyEnd);
-        const startOccurredAfterEnd =
-          hasValidSameDayOccurredAt(startEntry) &&
-          activityEndMs !== null &&
-          new Date(startEntry.occurredAt!).getTime() > activityEndMs;
-
-        if (startTodAfterActivity || startOccurredAfterEnd) {
-          issues.push({
-            id: `checkin_time_conflicts_with_activity:${activity.id}:start:${startEntry.id}`,
-            code: 'checkin_time_conflicts_with_activity',
-            severity: 'error',
-            date: activity.activityDate,
-            title: 'Starting check-in time conflicts with activity',
-            message: `"${activity.activityName}" (${timeRangeText}) links a starting check-in (Fatigue ${startEntry.fatigueLevel}) from ${formatCheckInWhen(startEntry)}, which falls after the activity.`,
-            timesAreEstimated: activity.timesAreEstimated,
-            activities: [activity],
-            fatigueEntries: [startEntry],
-          });
-        }
+      if (
+        startEntry &&
+        startEntry.entryDate === activity.activityDate &&
+        hasValidSameDayOccurredAt(startEntry) &&
+        activityEndMs !== null &&
+        new Date(startEntry.occurredAt!).getTime() > activityEndMs
+      ) {
+        issues.push({
+          id: `checkin_time_conflicts_with_activity:${activity.id}:start:${startEntry.id}`,
+          code: 'checkin_time_conflicts_with_activity',
+          severity: 'error',
+          date: activity.activityDate,
+          title: 'Starting check-in time conflicts with activity',
+          message: `"${activity.activityName}" (${timeRangeText}) links a starting check-in (Fatigue ${startEntry.fatigueLevel}) from ${formatCheckInWhen(startEntry)}, which falls after the activity.`,
+          timesAreEstimated: activity.timesAreEstimated,
+          activities: [activity],
+          fatigueEntries: [startEntry],
+        });
       }
 
-      if (endEntry && endEntry.entryDate === activity.activityDate) {
-        const endCheckInEarly = isEarlyMorningIso(
-          endEntry.occurredAt ?? activity.endedAt ?? activity.startedAt,
-        );
-        const endTodBeforeActivity =
-          timeOfDayRank(endEntry.timeOfDay, endCheckInEarly) < timeOfDayRank(startTod, earlyStart);
-        const endOccurredBeforeStart =
-          hasValidSameDayOccurredAt(endEntry) &&
-          new Date(endEntry.occurredAt!).getTime() < activityStartMs;
-
-        if (endTodBeforeActivity || endOccurredBeforeStart) {
-          issues.push({
-            id: `checkin_time_conflicts_with_activity:${activity.id}:end:${endEntry.id}`,
-            code: 'checkin_time_conflicts_with_activity',
-            severity: 'error',
-            date: activity.activityDate,
-            title: 'Ending check-in time conflicts with activity',
-            message: `"${activity.activityName}" (${timeRangeText}) links an ending check-in (Fatigue ${endEntry.fatigueLevel}) from ${formatCheckInWhen(endEntry)}, which falls before the activity started.`,
-            timesAreEstimated: activity.timesAreEstimated,
-            activities: [activity],
-            fatigueEntries: [endEntry],
-          });
-        }
+      if (
+        endEntry &&
+        endEntry.entryDate === activity.activityDate &&
+        hasValidSameDayOccurredAt(endEntry) &&
+        new Date(endEntry.occurredAt!).getTime() < activityStartMs
+      ) {
+        issues.push({
+          id: `checkin_time_conflicts_with_activity:${activity.id}:end:${endEntry.id}`,
+          code: 'checkin_time_conflicts_with_activity',
+          severity: 'error',
+          date: activity.activityDate,
+          title: 'Ending check-in time conflicts with activity',
+          message: `"${activity.activityName}" (${timeRangeText}) links an ending check-in (Fatigue ${endEntry.fatigueLevel}) from ${formatCheckInWhen(endEntry)}, which falls before the activity started.`,
+          timesAreEstimated: activity.timesAreEstimated,
+          activities: [activity],
+          fatigueEntries: [endEntry],
+        });
       }
     }
   }
 
-  // 6. Overlapping completed activities on the same NZ calendar date
+  // 5. Overlapping completed activities on the same NZ calendar date
   const timedByDate = new Map<string, ActivityLog[]>();
   for (const activity of completedActivities) {
     if (!activity.startedAt || !activity.endedAt) {
@@ -341,7 +263,7 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
     }
   }
 
-  // 7. Timed fatigue check-ins whose occurredAt disagrees with entryDate or timeOfDay
+  // 6. Timed fatigue check-ins whose occurredAt disagrees with entryDate
   for (const entry of input.fatigueEntries) {
     if (!entry.occurredAt) {
       continue;
@@ -359,23 +281,7 @@ export function evaluateChronologyIssues(input: EvaluateChronologyInput): Chrono
         activities: [],
         fatigueEntries: [entry],
       });
-      continue;
     }
-    const derivedTod = deriveTimeOfDay(new Date(entry.occurredAt));
-    if (derivedTod === entry.timeOfDay) {
-      continue;
-    }
-    issues.push({
-      id: `fatigue_time_of_day_mismatch:${entry.id}`,
-      code: 'fatigue_time_of_day_mismatch',
-      severity: 'warning',
-      date: entry.entryDate,
-      title: 'Check-in time of day disagrees with check-in time',
-      message: `Fatigue ${entry.fatigueLevel} on ${formatDateShort(entry.entryDate)} has time ${formatTime24h(entry.occurredAt)} (${TIME_OF_DAY_LABELS[derivedTod]}), but is tagged as ${TIME_OF_DAY_LABELS[entry.timeOfDay]}.`,
-      timesAreEstimated: false,
-      activities: [],
-      fatigueEntries: [entry],
-    });
   }
 
   issues.sort((a, b) => {

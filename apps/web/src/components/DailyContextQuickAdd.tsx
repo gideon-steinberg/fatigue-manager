@@ -314,7 +314,7 @@ export function DailyContextQuickAdd() {
             <p
               role="alert"
               className="text-xs font-medium"
-              style={{ color: 'var(--accent-crash)' }}
+              style={{ color: 'var(--accent-error)' }}
             >
               {errorMessage}
             </p>

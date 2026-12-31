@@ -119,9 +119,7 @@ describe('Phase 0 API & PostgreSQL integration', () => {
       .insert(fatigueEntries)
       .values({
         entryDate: '2026-12-30',
-        timeOfDay: 'afternoon',
         fatigueLevel: 6,
-        isCrashFlare: false,
         notes: 'Phase 0 integration check',
       })
       .returning();
@@ -131,13 +129,13 @@ describe('Phase 0 API & PostgreSQL integration', () => {
 
     await expect(
       dbClient.pool.query(
-        `INSERT INTO fatigue_entries (entry_date, time_of_day, fatigue_level) VALUES ('2026-12-30', 'morning', 11)`,
+        `INSERT INTO fatigue_entries (entry_date, fatigue_level) VALUES ('2026-12-30', 11)`,
       ),
     ).rejects.toThrow();
 
     await expect(
       dbClient.pool.query(
-        `INSERT INTO fatigue_entries (entry_date, time_of_day, fatigue_level) VALUES ('2026-12-30', 'morning', 0)`,
+        `INSERT INTO fatigue_entries (entry_date, fatigue_level) VALUES ('2026-12-30', 0)`,
       ),
     ).rejects.toThrow();
 
@@ -155,7 +153,7 @@ describe('Phase 0 API & PostgreSQL integration', () => {
 
     await expect(
       readonlyPool.query(
-        `INSERT INTO fatigue_entries (entry_date, time_of_day, fatigue_level) VALUES ('2026-12-30', 'morning', 5)`,
+        `INSERT INTO fatigue_entries (entry_date, fatigue_level) VALUES ('2026-12-30', 5)`,
       ),
     ).rejects.toThrow(/permission denied/i);
 

@@ -5,18 +5,17 @@ import {
   formatTime24h,
   type ActivityCheckInInput,
   type FatigueEntry,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import { useFatigueEntries } from '../api/hooks';
 import { getFatigueBadgeColors } from './activityKindMeta';
 
 export type CheckInDraft =
   | { mode: 'none' }
-  | { mode: 'new'; fatigueLevel: number | null; isCrashFlare: boolean; notes: string }
+  | { mode: 'new'; fatigueLevel: number | null; notes: string }
   | { mode: 'existing'; fatigueEntryId: string | null };
 
 export function createEmptyNewCheckInDraft(): CheckInDraft {
-  return { mode: 'new', fatigueLevel: null, isCrashFlare: false, notes: '' };
+  return { mode: 'new', fatigueLevel: null, notes: '' };
 }
 
 export function createNoneCheckInDraft(): CheckInDraft {
@@ -43,7 +42,6 @@ export function draftToActivityCheckInInput(draft: CheckInDraft): ActivityCheckI
   return {
     mode: 'new',
     fatigueLevel: draft.fatigueLevel,
-    isCrashFlare: draft.isCrashFlare,
     notes: draft.notes.trim().length > 0 ? draft.notes.trim() : null,
   };
 }
@@ -52,17 +50,8 @@ export function getSelectedExistingId(draft: CheckInDraft): string | null {
   return draft.mode === 'existing' ? draft.fatigueEntryId : null;
 }
 
-const TIME_OF_DAY_SHORT: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
-
 function getEntryDisplayTime(entry: FatigueEntry): string {
-  return entry.occurredAt
-    ? `${formatTime24h(entry.occurredAt)} · ${TIME_OF_DAY_SHORT[entry.timeOfDay]}`
-    : TIME_OF_DAY_SHORT[entry.timeOfDay];
+  return entry.occurredAt ? formatTime24h(entry.occurredAt) : 'Untimed';
 }
 
 interface ActivityCheckInPickerProps {
@@ -285,45 +274,26 @@ export function ActivityCheckInPicker({
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <label className="flex cursor-pointer items-center gap-1.5 text-xs">
-                  <input
-                    type="checkbox"
-                    data-testid={`${testIdPrefix}-crash`}
-                    aria-label={`${label} crash or PEM flare`}
-                    checked={value.isCrashFlare}
-                    onChange={(e) =>
-                      onChange({
-                        ...value,
-                        isCrashFlare: e.target.checked,
-                      })
-                    }
-                    className="h-3.5 w-3.5 rounded"
-                  />
-                  <span style={{ color: 'var(--text-secondary)' }}>Crash / PEM flare</span>
-                </label>
-
-                <input
-                  type="text"
-                  data-testid={`${testIdPrefix}-notes`}
-                  aria-label={`${label} note`}
-                  value={value.notes}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      notes: e.target.value,
-                    })
-                  }
-                  placeholder="Optional check-in note..."
-                  maxLength={2000}
-                  className="min-w-[160px] flex-1 rounded-md border px-2.5 py-1 text-xs"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
+              <input
+                type="text"
+                data-testid={`${testIdPrefix}-notes`}
+                aria-label={`${label} note`}
+                value={value.notes}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    notes: e.target.value,
+                  })
+                }
+                placeholder="Optional check-in note..."
+                maxLength={2000}
+                className="w-full rounded-md border px-2.5 py-1 text-xs"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
             </div>
           )}
 
@@ -382,18 +352,6 @@ export function ActivityCheckInPicker({
                           <span style={{ color: 'var(--text-secondary)' }}>
                             {getEntryDisplayTime(entry)}
                           </span>
-                          {entry.isCrashFlare && (
-                            <span
-                              className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
-                              style={{
-                                backgroundColor: 'var(--accent-crash-soft)',
-                                borderColor: 'var(--accent-crash)',
-                                color: 'var(--accent-crash)',
-                              }}
-                            >
-                              Crash
-                            </span>
-                          )}
                           {entry.notes && (
                             <span
                               className="max-w-[160px] truncate"

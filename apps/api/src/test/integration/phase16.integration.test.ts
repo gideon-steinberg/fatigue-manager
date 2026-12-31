@@ -3,7 +3,6 @@ import type { FastifyInstance } from 'fastify';
 import { Pool } from 'pg';
 import {
   addCalendarDays,
-  deriveTimeOfDay,
   getNzDateString,
   nzDateAndTimeToIso,
   type ActivityLog,
@@ -11,7 +10,6 @@ import {
   type ActivityTemplate,
   type ChronologyCheckResponse,
   type FatigueEntry,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import { buildApp } from '../../app.js';
 import { createDbClient, resolveDatabaseUrl, type DbClient } from '../../db/client.js';
@@ -79,7 +77,7 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     const checkInRes = await app.inject({
       method: 'POST',
       url: '/api/v1/fatigue-entries',
-      payload: { fatigueLevel: 5, entryDate: '2026-12-28', timeOfDay: 'morning' },
+      payload: { fatigueLevel: 5, entryDate: '2026-12-28' },
     });
     const checkIn = checkInRes.json<FatigueEntry>();
 
@@ -100,6 +98,20 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
       `SELECT times_are_estimated FROM activity_logs LIMIT 1`,
     );
     expect(roCheck.rows).toBeDefined();
+
+    // Migration 0006 dropped time_of_day, is_crash_flare, and idx_fatigue_entries_crash
+    const droppedCols = await dbClient.pool.query<{ table_name: string; column_name: string }>(
+      `SELECT table_name, column_name FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND ((table_name = 'fatigue_entries' AND column_name IN ('time_of_day', 'is_crash_flare'))
+           OR (table_name = 'activity_logs' AND column_name = 'time_of_day'))`,
+    );
+    expect(droppedCols.rows).toHaveLength(0);
+
+    const droppedIdx = await dbClient.pool.query(
+      `SELECT indexname FROM pg_indexes WHERE tablename = 'fatigue_entries' AND indexname = 'idx_fatigue_entries_crash'`,
+    );
+    expect(droppedIdx.rows).toHaveLength(0);
   });
 
   it('auto-calculates duration strictly from same-day timestamps, rejects midnight crossings, and manages timesAreEstimated cleanly', async () => {
@@ -237,12 +249,16 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     expect(emptyCheck.statusCode).toBe(200);
     expect(emptyCheck.json<ChronologyCheckResponse>().summary.totalIssues).toBe(0);
 
-    // 2. Seed two retroactive check-ins on 2026-12-28 (evening & morning) + one on 2026-12-27
+    // 2. Seed two retroactive timed check-ins on 2026-12-28 (18:00 & 09:30) + one on 2026-12-27
     const eveningCheckIn = (
       await app.inject({
         method: 'POST',
         url: '/api/v1/fatigue-entries',
-        payload: { fatigueLevel: 7, entryDate: '2026-12-28', timeOfDay: 'evening' },
+        payload: {
+          fatigueLevel: 7,
+          entryDate: '2026-12-28',
+          occurredAt: nzDateAndTimeToIso('2026-12-28', '18:00'),
+        },
       })
     ).json<FatigueEntry>();
 
@@ -250,7 +266,11 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
       await app.inject({
         method: 'POST',
         url: '/api/v1/fatigue-entries',
-        payload: { fatigueLevel: 4, entryDate: '2026-12-28', timeOfDay: 'morning' },
+        payload: {
+          fatigueLevel: 4,
+          entryDate: '2026-12-28',
+          occurredAt: nzDateAndTimeToIso('2026-12-28', '09:30'),
+        },
       })
     ).json<FatigueEntry>();
 
@@ -258,7 +278,11 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
       await app.inject({
         method: 'POST',
         url: '/api/v1/fatigue-entries',
-        payload: { fatigueLevel: 5, entryDate: '2026-12-27', timeOfDay: 'afternoon' },
+        payload: {
+          fatigueLevel: 5,
+          entryDate: '2026-12-27',
+          occurredAt: nzDateAndTimeToIso('2026-12-27', '15:00'),
+        },
       })
     ).json<FatigueEntry>();
 
@@ -313,11 +337,11 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     expect(overlapItem?.timesAreEstimated).toBe(true);
 
     // Fix anomalies via standard PATCH endpoints:
-    // Fix act1: swap start/end check-ins so morning is start and evening is end (and update times to 09:00–18:00 or adjust eveningCheckIn to morning)
+    // Fix act1: adjust eveningCheckIn occurredAt to 11:00 and swap start/end check-ins so 09:30 is start and 11:00 is end
     await app.inject({
       method: 'PATCH',
       url: `/api/v1/fatigue-entries/${eveningCheckIn.id}`,
-      payload: { timeOfDay: 'morning' },
+      payload: { occurredAt: nzDateAndTimeToIso('2026-12-28', '11:00') },
     });
     await app.inject({
       method: 'PATCH',
@@ -327,11 +351,14 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
         endFatigueCheckIn: { mode: 'existing', fatigueEntryId: eveningCheckIn.id },
       },
     });
-    // Fix act2: shift times to 11:00–12:00 (touching, non-overlapping) and fix prevDayCheckIn date & timeOfDay
+    // Fix act2: shift times to 11:00–12:00 (touching, non-overlapping) and fix prevDayCheckIn date & occurredAt
     await app.inject({
       method: 'PATCH',
       url: `/api/v1/fatigue-entries/${prevDayCheckIn.id}`,
-      payload: { entryDate: '2026-12-28', timeOfDay: 'afternoon' },
+      payload: {
+        entryDate: '2026-12-28',
+        occurredAt: nzDateAndTimeToIso('2026-12-28', '12:00'),
+      },
     });
     await app.inject({
       method: 'PATCH',
@@ -353,8 +380,6 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
   it('enforces migration 0005 occurred_at schema, readonly grant, and resolves Scenarios A & B1–B6 cleanly', async () => {
     const todayNz = getNzDateString();
     const yesterdayNz = addCalendarDays(todayNz, -1);
-    const nowTod = deriveTimeOfDay();
-    const differentTod: TimeOfDay = nowTod === 'morning' ? 'evening' : 'morning';
 
     // fatigue_readonly can SELECT occurred_at and idx_fatigue_entries_date_occurred exists
     const roCheck = await readonlyPool.query(
@@ -389,7 +414,6 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
       })
     ).json<FatigueEntry>();
     expect(seedEndA.occurredAt).toBe(t1000);
-    expect(seedEndA.timeOfDay).toBe('morning');
 
     const actA = (
       await app.inject({
@@ -414,7 +438,6 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
       })
     ).json<ActivityLog>();
     expect(patchedA.startFatigueEntry?.occurredAt).toBe(t0900);
-    expect(patchedA.startFatigueEntry?.timeOfDay).toBe('morning');
 
     // Scenario B1: Replace end check-in via PATCH -> occurredAt defaults to endedAt (10:00)
     const replacedEndB1 = (
@@ -512,7 +535,7 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     ).json<ActivityLogMutationResponse>().activity;
     expect(actB4.startFatigueEntry?.occurredAt).toBe(t1500);
 
-    // Scenario B5: Untimed today activity with different timeOfDay bucket -> occurredAt is null (no false warning)
+    // Scenario B5: Untimed today activity with explicit null occurredAt -> occurredAt is null; untimed without explicit null -> defaults to now
     const actB5 = (
       await app.inject({
         method: 'POST',
@@ -521,9 +544,8 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
           activityName: 'Untimed Chores',
           kind: 'draining',
           activityDate: todayNz,
-          timeOfDay: differentTod,
-          startFatigueCheckIn: { mode: 'new', fatigueLevel: 3 },
-          endFatigueCheckIn: { mode: 'new', fatigueLevel: 5 },
+          startFatigueCheckIn: { mode: 'new', fatigueLevel: 3, occurredAt: null },
+          endFatigueCheckIn: { mode: 'new', fatigueLevel: 5, occurredAt: null },
         },
       })
     ).json<ActivityLogMutationResponse>().activity;
@@ -569,10 +591,8 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
   it('supports standalone fatigue occurredAt defaults, editing, clearing, cross-day rejection, and occurredAt ordering', async () => {
     const todayNz = getNzDateString();
     const yesterdayNz = addCalendarDays(todayNz, -1);
-    const nowTod = deriveTimeOfDay();
-    const differentTod: TimeOfDay = nowTod === 'morning' ? 'evening' : 'morning';
 
-    // 1. Live standalone check-in (today + current bucket) -> occurredAt defaults to now
+    // 1. Live standalone check-in (today without explicit occurredAt) -> occurredAt defaults to now
     const live = (
       await app.inject({
         method: 'POST',
@@ -583,22 +603,22 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     expect(live.occurredAt).not.toBeNull();
     expect(getNzDateString(new Date(live.occurredAt!))).toBe(todayNz);
 
-    // 2. Earlier-bucket today without explicit occurredAt -> occurredAt is null (no false mismatch)
-    const bucketOnly = (
+    // 2. Explicit null occurredAt on today -> untimed (occurredAt is null)
+    const untimedToday = (
       await app.inject({
         method: 'POST',
         url: '/api/v1/fatigue-entries',
-        payload: { fatigueLevel: 4, entryDate: todayNz, timeOfDay: differentTod },
+        payload: { fatigueLevel: 4, entryDate: todayNz, occurredAt: null },
       })
     ).json<FatigueEntry>();
-    expect(bucketOnly.occurredAt).toBeNull();
+    expect(untimedToday.occurredAt).toBeNull();
 
     // 3. Prior-day retroactive without explicit occurredAt -> occurredAt is null
     const priorDay = (
       await app.inject({
         method: 'POST',
         url: '/api/v1/fatigue-entries',
-        payload: { fatigueLevel: 6, entryDate: yesterdayNz, timeOfDay: 'morning' },
+        payload: { fatigueLevel: 6, entryDate: yesterdayNz },
       })
     ).json<FatigueEntry>();
     expect(priorDay.occurredAt).toBeNull();
@@ -628,7 +648,7 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
       await app.inject({
         method: 'PATCH',
         url: `/api/v1/fatigue-entries/${live.id}`,
-        payload: { occurredAt: t0830, timeOfDay: 'morning' },
+        payload: { occurredAt: t0830 },
       })
     ).json<FatigueEntry>();
     expect(updated.occurredAt).toBe(t0830);
@@ -688,6 +708,6 @@ describe('Phase 1.6 Retroactive Activity Ergonomics & Chronological Data Checker
     });
     expect(listRes.statusCode).toBe(200);
     const ids = listRes.json<{ items: FatigueEntry[] }>().items.map((e) => e.id);
-    expect(ids).toEqual([lateToday.id, midToday.id, earlyToday.id, bucketOnly.id]);
+    expect(ids).toEqual([lateToday.id, midToday.id, earlyToday.id, untimedToday.id]);
   });
 });

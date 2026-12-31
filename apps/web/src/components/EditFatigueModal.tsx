@@ -1,24 +1,14 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import {
-  TIME_OF_DAY_VALUES,
-  deriveTimeOfDay,
   getNzDateString,
   isoToNzDateAndTime,
   nzDateAndTimeToIso,
   type FatigueEntry,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
 import { useUpdateFatigueEntry } from '../api/hooks';
 import { useToast } from './ToastProvider';
-
-const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
 
 interface EditFatigueModalProps {
   entry: FatigueEntry;
@@ -33,25 +23,11 @@ export function EditFatigueModal({ entry, onClose, onSaved }: EditFatigueModalPr
     entry.occurredAt ? isoToNzDateAndTime(entry.occurredAt).time : '',
   );
   const [fatigueLevel, setFatigueLevel] = useState(entry.fatigueLevel);
-  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>(entry.timeOfDay);
-  const [isCrashFlare, setIsCrashFlare] = useState(entry.isCrashFlare);
   const [notes, setNotes] = useState(entry.notes ?? '');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const updateFatigue = useUpdateFatigueEntry();
   const { showToast } = useToast();
-
-  const handleTimeChange = (nextTime: string) => {
-    setOccurredTime(nextTime);
-    if (nextTime) {
-      try {
-        const iso = nzDateAndTimeToIso(entryDate, nextTime);
-        setTimeOfDay(deriveTimeOfDay(new Date(iso)));
-      } catch {
-        // Ignore while time input is incomplete
-      }
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,8 +50,6 @@ export function EditFatigueModal({ entry, onClose, onSaved }: EditFatigueModalPr
           entryDate,
           occurredAt,
           fatigueLevel,
-          timeOfDay,
-          isCrashFlare,
           notes: notes.trim() || null,
         },
       });
@@ -161,7 +135,7 @@ export function EditFatigueModal({ entry, onClose, onSaved }: EditFatigueModalPr
                 type="time"
                 aria-label="Edit fatigue time"
                 value={occurredTime}
-                onChange={(e) => handleTimeChange(e.target.value)}
+                onChange={(e) => setOccurredTime(e.target.value)}
                 className="rounded-md border px-2.5 py-1.5 text-sm"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
@@ -172,59 +146,25 @@ export function EditFatigueModal({ entry, onClose, onSaved }: EditFatigueModalPr
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Level (1–10)</span>
-              <select
-                aria-label="Edit fatigue level"
-                value={fatigueLevel}
-                onChange={(e) => setFatigueLevel(Number(e.target.value))}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 text-xs">
-              <span style={{ color: 'var(--text-secondary)' }}>Time of day</span>
-              <select
-                aria-label="Edit fatigue time of day"
-                value={timeOfDay}
-                onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay)}
-                className="rounded-md border px-2.5 py-1.5 text-sm"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {TIME_OF_DAY_VALUES.map((tod) => (
-                  <option key={tod} value={tod}>
-                    {TIME_OF_DAY_LABELS[tod]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <label className="flex cursor-pointer items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              aria-label="Edit crash flare"
-              checked={isCrashFlare}
-              onChange={(e) => setIsCrashFlare(e.target.checked)}
-              className="h-4 w-4 rounded"
-            />
-            <span>Crash / PEM flare</span>
+          <label className="flex flex-col gap-1 text-xs">
+            <span style={{ color: 'var(--text-secondary)' }}>Level (1–10)</span>
+            <select
+              aria-label="Edit fatigue level"
+              value={fatigueLevel}
+              onChange={(e) => setFatigueLevel(Number(e.target.value))}
+              className="rounded-md border px-2.5 py-1.5 text-sm"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className="flex flex-col gap-1 text-xs">
@@ -249,7 +189,7 @@ export function EditFatigueModal({ entry, onClose, onSaved }: EditFatigueModalPr
             <p
               role="alert"
               className="text-xs font-medium"
-              style={{ color: 'var(--accent-crash)' }}
+              style={{ color: 'var(--accent-error)' }}
             >
               {errorMessage}
             </p>

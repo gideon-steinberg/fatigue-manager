@@ -9,7 +9,6 @@ import {
   getNzDateString,
   type ActivityLog,
   type FatigueEntry,
-  type TimeOfDay,
 } from '@fatigue/shared';
 import { useChronologyCheck } from '../api/hooks';
 import {
@@ -22,20 +21,12 @@ import { EditFatigueModal } from '../components/EditFatigueModal';
 
 type RangePreset = 'all' | '7d' | '30d' | 'custom';
 
-const TIME_OF_DAY_LABELS: Record<TimeOfDay, string> = {
-  morning: 'Morning',
-  afternoon: 'Afternoon',
-  evening: 'Evening',
-  night: 'Night',
-};
-
 function formatCheckInMeta(entry: FatigueEntry): string {
   const dateLabel = formatDateShort(entry.entryDate);
-  const todLabel = TIME_OF_DAY_LABELS[entry.timeOfDay];
   if (entry.occurredAt) {
-    return `${dateLabel} · ${formatTime24h(entry.occurredAt)} (${todLabel})`;
+    return `${dateLabel} · ${formatTime24h(entry.occurredAt)}`;
   }
-  return `${dateLabel} · ${todLabel}`;
+  return dateLabel;
 }
 
 export function DataCheckPage() {
@@ -197,9 +188,9 @@ export function DataCheckPage() {
           role="alert"
           className="rounded-xl border p-4 text-sm"
           style={{
-            backgroundColor: 'var(--accent-crash-soft)',
-            borderColor: 'var(--accent-crash)',
-            color: 'var(--accent-crash)',
+            backgroundColor: 'var(--accent-error-soft)',
+            borderColor: 'var(--accent-error)',
+            color: 'var(--accent-error)',
           }}
         >
           &ldquo;To&rdquo; date must be on or after &ldquo;From&rdquo; date.
@@ -211,9 +202,9 @@ export function DataCheckPage() {
           role="alert"
           className="rounded-xl border p-4 text-sm"
           style={{
-            backgroundColor: 'var(--accent-crash-soft)',
-            borderColor: 'var(--accent-crash)',
-            color: 'var(--accent-crash)',
+            backgroundColor: 'var(--accent-error-soft)',
+            borderColor: 'var(--accent-error)',
+            color: 'var(--accent-error)',
           }}
         >
           Could not load chronological checks. Try re-checking in a moment.
@@ -257,8 +248,8 @@ export function DataCheckPage() {
         <div className="space-y-3" data-testid="data-check-issues-list">
           {issues.map((issue) => {
             const isError = issue.severity === 'error';
-            const badgeBg = isError ? 'var(--accent-crash-soft)' : 'var(--fatigue-mid-soft)';
-            const badgeColor = isError ? 'var(--accent-crash)' : 'var(--fatigue-mid)';
+            const badgeBg = isError ? 'var(--accent-error-soft)' : 'var(--fatigue-mid-soft)';
+            const badgeColor = isError ? 'var(--accent-error)' : 'var(--fatigue-mid)';
 
             return (
               <article
@@ -281,7 +272,7 @@ export function DataCheckPage() {
                       }}
                     >
                       <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isError ? 'Order issue' : 'Time-of-day check'}</span>
+                      <span>{isError ? 'Order issue' : 'Warning'}</span>
                     </span>
                     <span
                       className="text-xs font-medium"

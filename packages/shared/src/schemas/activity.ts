@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ActivityKindSchema, ActivityLogStatusSchema, TimeOfDaySchema } from '../enums.js';
+import { ActivityKindSchema, ActivityLogStatusSchema } from '../enums.js';
 import { getNzDateString } from '../utils/dates.js';
 import { BooleanQueryParamSchema, IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
 import { FatigueLevelSchema, LinkedFatigueSummarySchema } from './fatigue.js';
@@ -24,9 +24,7 @@ const OptionalNotesSchema = z.string().trim().max(2000).nullable().optional();
 export const NewActivityCheckInInputSchema = z.object({
   mode: z.literal('new'),
   fatigueLevel: FatigueLevelSchema,
-  isCrashFlare: z.boolean().optional(),
   occurredAt: IsoDateTimeSchema.nullable().optional(),
-  timeOfDay: TimeOfDaySchema.optional(),
   notes: OptionalNotesSchema,
 });
 
@@ -168,7 +166,6 @@ export const ActivityLogSchema = z.object({
   startedAt: IsoDateTimeSchema.nullable(),
   endedAt: IsoDateTimeSchema.nullable(),
   timesAreEstimated: z.boolean(),
-  timeOfDay: TimeOfDaySchema.nullable(),
   activityTemplateId: UuidSchema.nullable(),
   activityName: z.string(),
   kind: ActivityKindSchema,
@@ -228,7 +225,6 @@ export const CreateActivityLogSchema = z
     startedAt: IsoDateTimeSchema.nullable().optional(),
     endedAt: IsoDateTimeSchema.nullable().optional(),
     timesAreEstimated: z.boolean().optional(),
-    timeOfDay: TimeOfDaySchema.nullable().optional(),
     notes: OptionalNotesSchema,
   })
   .superRefine((data, ctx) => {
@@ -341,7 +337,6 @@ export const FinishActivityLogSchema = z
     endedAt: IsoDateTimeSchema.optional(),
     timesAreEstimated: z.boolean().optional(),
     activityDate: IsoDateSchema.optional(),
-    timeOfDay: TimeOfDaySchema.nullable().optional(),
     category: OptionalCategorySchema,
     notes: OptionalNotesSchema,
   })
@@ -385,7 +380,6 @@ export const UpdateActivityLogSchema = z
     startedAt: IsoDateTimeSchema.nullable().optional(),
     endedAt: IsoDateTimeSchema.nullable().optional(),
     timesAreEstimated: z.boolean().optional(),
-    timeOfDay: TimeOfDaySchema.nullable().optional(),
     notes: OptionalNotesSchema,
   })
   .superRefine((data, ctx) => {

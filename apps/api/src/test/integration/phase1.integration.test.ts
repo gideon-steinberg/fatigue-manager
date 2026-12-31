@@ -89,35 +89,31 @@ describe('Phase 1 & Phase 1.5 (Stage 2 Hardened) Core Daily Logging API & Postgr
       payload: {
         fatigueLevel: 8,
         entryDate: '2026-12-20',
-        timeOfDay: 'morning',
-        isCrashFlare: true,
-        notes: 'Heavy morning crash',
+        notes: 'Heavy fatigue note',
       },
     });
     expect(createRes.statusCode).toBe(201);
     const created = createRes.json<FatigueEntry>();
     expect(created.entryDate).toBe('2026-12-20');
-    expect(created.timeOfDay).toBe('morning');
     expect(created.fatigueLevel).toBe(8);
-    expect(created.isCrashFlare).toBe(true);
-    expect(created.notes).toBe('Heavy morning crash');
+    expect(created.notes).toBe('Heavy fatigue note');
     expect(created.linkedActivities).toEqual([]);
 
-    // Create a second non-crash entry
+    // Create a second entry
     const create2 = await app.inject({
       method: 'POST',
       url: '/api/v1/fatigue-entries',
-      payload: { fatigueLevel: 3, entryDate: '2026-12-21', timeOfDay: 'evening' },
+      payload: { fatigueLevel: 3, entryDate: '2026-12-21' },
     });
     expect(create2.statusCode).toBe(201);
 
-    // Filter with crashOnly=true
-    const crashOnlyRes = await app.inject({
+    // Filter by date range
+    const rangeRes = await app.inject({
       method: 'GET',
-      url: '/api/v1/fatigue-entries?crashOnly=true',
+      url: '/api/v1/fatigue-entries?from=2026-12-20&to=2026-12-20',
     });
-    expect(crashOnlyRes.statusCode).toBe(200);
-    expect(crashOnlyRes.json<{ items: FatigueEntry[] }>().items).toHaveLength(1);
+    expect(rangeRes.statusCode).toBe(200);
+    expect(rangeRes.json<{ items: FatigueEntry[] }>().items).toHaveLength(1);
 
     // PATCH entryDate and fatigueLevel -> recordedAt audit timestamp MUST remain unchanged
     const patchRes = await app.inject({
@@ -280,7 +276,7 @@ describe('Phase 1 & Phase 1.5 (Stage 2 Hardened) Core Daily Logging API & Postgr
         startedAt: '2026-12-30T01:00:00.000Z',
         endedAt: '2026-12-30T01:40:00.000Z',
         startFatigueCheckIn: { mode: 'new', fatigueLevel: 4, notes: 'Before physio' },
-        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7, isCrashFlare: true, notes: 'After' },
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7, notes: 'After' },
       },
     });
     expect(act1Res.statusCode).toBe(201);
@@ -293,7 +289,6 @@ describe('Phase 1 & Phase 1.5 (Stage 2 Hardened) Core Daily Logging API & Postgr
     expect(act1.durationMinutes).toBe(40);
     expect(act1.startFatigueEntry?.fatigueLevel).toBe(4);
     expect(act1.endFatigueEntry?.fatigueLevel).toBe(7);
-    expect(act1.endFatigueEntry?.isCrashFlare).toBe(true);
     expect(act1.startFatigueEntry?.entryDate).toBe('2026-12-30');
     expect(act1.endFatigueEntry?.entryDate).toBe('2026-12-30');
 
@@ -520,7 +515,7 @@ describe('Phase 1 & Phase 1.5 (Stage 2 Hardened) Core Daily Logging API & Postgr
     const checkInRes = await app.inject({
       method: 'POST',
       url: '/api/v1/fatigue-entries',
-      payload: { fatigueLevel: 6, entryDate: '2026-12-28', timeOfDay: 'afternoon' },
+      payload: { fatigueLevel: 6, entryDate: '2026-12-28' },
     });
     const checkIn = checkInRes.json<FatigueEntry>();
 
