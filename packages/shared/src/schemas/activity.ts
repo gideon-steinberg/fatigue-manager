@@ -1,12 +1,7 @@
 import { z } from 'zod';
 import { ActivityKindSchema, ActivityLogStatusSchema, TimeOfDaySchema } from '../enums.js';
 import { BooleanQueryParamSchema, IsoDateSchema, IsoDateTimeSchema, UuidSchema } from './common.js';
-
-export const ImpactLevelSchema = z
-  .number()
-  .int('Impact level must be a whole number')
-  .min(1, 'Impact level must be between 1 and 5')
-  .max(5, 'Impact level must be between 1 and 5');
+import { FatigueLevelSchema, LinkedFatigueSummarySchema } from './fatigue.js';
 
 export const DurationMinutesSchema = z
   .number()
@@ -23,13 +18,49 @@ const TrimmedNameSchema = z
 const OptionalCategorySchema = z.string().trim().max(100).nullable().optional();
 const OptionalNotesSchema = z.string().trim().max(2000).nullable().optional();
 
+// --- Linked Fatigue Check-In Input (ADR-006) ---
+
+export const NewActivityCheckInInputSchema = z.object({
+  mode: z.literal('new'),
+  fatigueLevel: FatigueLevelSchema,
+  isCrashFlare: z.boolean().optional(),
+  timeOfDay: TimeOfDaySchema.optional(),
+  notes: OptionalNotesSchema,
+});
+
+export type NewActivityCheckInInput = z.infer<typeof NewActivityCheckInInputSchema>;
+
+export const ExistingActivityCheckInInputSchema = z.object({
+  mode: z.literal('existing'),
+  fatigueEntryId: UuidSchema,
+});
+
+export type ExistingActivityCheckInInput = z.infer<typeof ExistingActivityCheckInInputSchema>;
+
+export const ActivityCheckInInputSchema = z.discriminatedUnion('mode', [
+  NewActivityCheckInInputSchema,
+  ExistingActivityCheckInInputSchema,
+]);
+
+export type ActivityCheckInInput = z.infer<typeof ActivityCheckInInputSchema>;
+
+function hasSameExistingCheckInId(
+  start: ActivityCheckInInput | null | undefined,
+  end: ActivityCheckInInput | null | undefined,
+): boolean {
+  return (
+    start?.mode === 'existing' &&
+    end?.mode === 'existing' &&
+    start.fatigueEntryId === end.fatigueEntryId
+  );
+}
+
 // --- Activity Templates ---
 
 export const ActivityTemplateSchema = z.object({
   id: UuidSchema,
   name: z.string(),
   kind: ActivityKindSchema,
-  defaultImpact: ImpactLevelSchema.nullable(),
   category: z.string().nullable(),
   defaultDurationMinutes: DurationMinutesSchema.nullable(),
   notes: z.string().nullable(),
@@ -56,7 +87,6 @@ export type ListActivityTemplatesQuery = z.infer<typeof ListActivityTemplatesQue
 export const CreateActivityTemplateSchema = z.object({
   name: TrimmedNameSchema,
   kind: ActivityKindSchema,
-  defaultImpact: ImpactLevelSchema.nullable().optional(),
   category: OptionalCategorySchema,
   defaultDurationMinutes: DurationMinutesSchema.nullable().optional(),
   notes: OptionalNotesSchema,
@@ -67,7 +97,6 @@ export type CreateActivityTemplateInput = z.infer<typeof CreateActivityTemplateS
 export const UpdateActivityTemplateSchema = z.object({
   name: TrimmedNameSchema.optional(),
   kind: ActivityKindSchema.optional(),
-  defaultImpact: ImpactLevelSchema.nullable().optional(),
   category: OptionalCategorySchema,
   defaultDurationMinutes: DurationMinutesSchema.nullable().optional(),
   notes: OptionalNotesSchema,
@@ -88,7 +117,10 @@ export const ActivityLogSchema = z.object({
   activityName: z.string(),
   kind: ActivityKindSchema,
   category: z.string().nullable(),
-  impactLevel: ImpactLevelSchema.nullable(),
+  startFatigueEntryId: UuidSchema.nullable(),
+  endFatigueEntryId: UuidSchema.nullable(),
+  startFatigueEntry: LinkedFatigueSummarySchema.nullable(),
+  endFatigueEntry: LinkedFatigueSummarySchema.nullable(),
   durationMinutes: DurationMinutesSchema.nullable(),
   notes: z.string().nullable(),
   sourceEventId: UuidSchema.nullable(),
@@ -110,6 +142,13 @@ export const InProgressActivityResponseSchema = z.object({
 
 export type InProgressActivityResponse = z.infer<typeof InProgressActivityResponseSchema>;
 
+export const ActivityLogMutationResponseSchema = z.object({
+  activity: ActivityLogSchema,
+  createdFatigueEntryIds: z.array(UuidSchema),
+});
+
+export type ActivityLogMutationResponse = z.infer<typeof ActivityLogMutationResponseSchema>;
+
 export const ListActivityLogsQuerySchema = z.object({
   from: IsoDateSchema.optional(),
   to: IsoDateSchema.optional(),
@@ -127,7 +166,8 @@ export const CreateActivityLogSchema = z
     activityName: TrimmedNameSchema.optional(),
     kind: ActivityKindSchema.optional(),
     category: OptionalCategorySchema,
-    impactLevel: ImpactLevelSchema.optional(),
+    startFatigueCheckIn: ActivityCheckInInputSchema.nullable().optional(),
+    endFatigueCheckIn: ActivityCheckInInputSchema,
     activityDate: IsoDateSchema.optional(),
     startedAt: IsoDateTimeSchema.nullable().optional(),
     endedAt: IsoDateTimeSchema.nullable().optional(),
@@ -151,13 +191,6 @@ export const CreateActivityLogSchema = z
           message: 'kind is required when activityTemplateId is not provided',
         });
       }
-      if (data.impactLevel === undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['impactLevel'],
-          message: 'impactLevel is required for ad-hoc completed activities',
-        });
-      }
     }
 
     if (data.endedAt && !data.startedAt) {
@@ -177,6 +210,14 @@ export const CreateActivityLogSchema = z
         });
       }
     }
+
+    if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['endFatigueCheckIn'],
+        message: 'Starting and ending fatigue check-ins cannot reference the same check-in',
+      });
+    }
   });
 
 export type CreateActivityLogInput = z.infer<typeof CreateActivityLogSchema>;
@@ -187,6 +228,7 @@ export const StartActivityLogSchema = z
     activityName: TrimmedNameSchema.optional(),
     kind: ActivityKindSchema.optional(),
     category: OptionalCategorySchema,
+    startFatigueCheckIn: ActivityCheckInInputSchema.nullable().optional(),
     startedAt: IsoDateTimeSchema.optional(),
     notes: OptionalNotesSchema,
   })
@@ -213,7 +255,8 @@ export type StartActivityLogInput = z.infer<typeof StartActivityLogSchema>;
 
 export const FinishActivityLogSchema = z
   .object({
-    impactLevel: ImpactLevelSchema,
+    startFatigueCheckIn: ActivityCheckInInputSchema.nullable().optional(),
+    endFatigueCheckIn: ActivityCheckInInputSchema,
     startedAt: IsoDateTimeSchema.optional(),
     endedAt: IsoDateTimeSchema.optional(),
     durationMinutes: DurationMinutesSchema.nullable().optional(),
@@ -232,6 +275,14 @@ export const FinishActivityLogSchema = z
         });
       }
     }
+
+    if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['endFatigueCheckIn'],
+        message: 'Starting and ending fatigue check-ins cannot reference the same check-in',
+      });
+    }
   });
 
 export type FinishActivityLogInput = z.infer<typeof FinishActivityLogSchema>;
@@ -242,7 +293,8 @@ export const UpdateActivityLogSchema = z
     activityName: TrimmedNameSchema.optional(),
     kind: ActivityKindSchema.optional(),
     category: OptionalCategorySchema,
-    impactLevel: ImpactLevelSchema.optional(),
+    startFatigueCheckIn: ActivityCheckInInputSchema.nullable().optional(),
+    endFatigueCheckIn: ActivityCheckInInputSchema.optional(),
     startedAt: IsoDateTimeSchema.nullable().optional(),
     endedAt: IsoDateTimeSchema.nullable().optional(),
     durationMinutes: DurationMinutesSchema.nullable().optional(),
@@ -258,6 +310,14 @@ export const UpdateActivityLogSchema = z
           message: 'endedAt must be greater than or equal to startedAt',
         });
       }
+    }
+
+    if (hasSameExistingCheckInId(data.startFatigueCheckIn, data.endFatigueCheckIn)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['endFatigueCheckIn'],
+        message: 'Starting and ending fatigue check-ins cannot reference the same check-in',
+      });
     }
   });
 

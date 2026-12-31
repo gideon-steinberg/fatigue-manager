@@ -2,7 +2,7 @@
 
 A plain-language guide to starting, using, updating, and protecting your daily **Fatigue Manager** application on Windows.
 
-> **Current App Status (Phase 1 — Core Daily Logging):** Daily fatigue check-ins (2-click with Undo and retroactive dating), draining & restorative Activity Library and logging (instant + calm Start/Finish/Discard), reusable Daily Factors & single-day Daily Context (with "Copy from yesterday"), the review-only **Today** screen, and verified database backups/restores are live today. Upcoming events, unified timeline, one-way exports, and pattern analytics roll out in Phases 2–4. See [Database Backup & Restore Guide](database-backup.md) for full backup/restore procedures.
+> **Current App Status (Phase 1.5 Complete — Linked Activity Fatigue Check-Ins & DB Constraint Hardening):** Daily fatigue check-ins (2-click with Undo and retroactive dating), expected-outcome Activity Library (`Draining`, `Restorative`, and `Neutral`) and activity logging linked directly to optional starting and mandatory ending `1–10` fatigue check-ins (enforced at the PostgreSQL level; create new inline or attach an existing check-in from that day), calm Start/Finish/Discard tracking, reusable Daily Factors & single-day Daily Context (with "Copy from yesterday"), the review-only **Today** screen, and verified database backups/restores are live today. Upcoming events, unified timeline, one-way exports, and pattern analytics roll out in Phases 2–4. See [Database Backup & Restore Guide](database-backup.md) for full backup/restore procedures.
 
 ---
 

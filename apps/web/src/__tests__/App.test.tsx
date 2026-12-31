@@ -17,8 +17,8 @@ function renderAt(path = '/') {
   );
 }
 
-describe('Phase 1 Web Application', () => {
-  it('renders logging-only Log screen at / with collapsed daily context and interactive fatigue/activity controls', () => {
+describe('Phase 1.5 Web Application', () => {
+  it('renders logging-only Log screen at / with expected outcomes, linked check-in pickers, and collapsed daily context', () => {
     renderAt('/');
 
     expect(screen.getByRole('heading', { name: 'Log' })).toBeInTheDocument();
@@ -31,10 +31,21 @@ describe('Phase 1 Web Application', () => {
     fireEvent.click(screen.getByTestId('fatigue-level-6'));
     expect(saveBtn).toBeEnabled();
 
-    // Switching activity card to Start Now hides Drain (1-5) and displays Start Activity
-    expect(screen.getByTestId('activity-impact-3')).toBeInTheDocument();
+    // Expected outcome buttons include Draining, Restorative, and Neutral
+    expect(screen.getByTestId('activity-kind-draining')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-kind-restorative')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-kind-neutral')).toBeInTheDocument();
+
+    // Completed mode displays mandatory Ending fatigue check-in picker (1-10) and collapsible Starting check-in
+    expect(screen.getByTestId('activity-end-checkin-level-6')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-start-checkin-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    // Switching activity card to Start Now hides Ending check-in picker and shows Start Activity
     fireEvent.click(screen.getByTestId('activity-mode-start'));
-    expect(screen.queryByTestId('activity-impact-3')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('activity-end-checkin-level-6')).not.toBeInTheDocument();
     expect(screen.getByTestId('submit-start-activity')).toBeInTheDocument();
 
     // Daily Context starts collapsed and expands on click

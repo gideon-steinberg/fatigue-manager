@@ -74,7 +74,7 @@ flowchart LR
     Web --> Shared
 ```
 
-- **`packages/shared`** has zero runtime framework dependencies (only `zod`). Both `apps/api` and `apps/web` import domain types, validation rules (e.g. fatigue `1–10`, impact `1–5`), fixed NZ timezone/locale constants (`APP_TIMEZONE = 'Pacific/Auckland'`, `APP_LOCALE = 'en-NZ'`), DST-safe date/time helpers, and enums from here.
+- **`packages/shared`** has zero runtime framework dependencies (only `zod`). Both `apps/api` and `apps/web` import domain types, validation rules (e.g., fatigue `1–10`, `ActivityCheckInInput`, expected outcome `draining | restorative | neutral`), fixed NZ timezone/locale constants (`APP_TIMEZONE = 'Pacific/Auckland'`, `APP_LOCALE = 'en-NZ'`), DST-safe date/time helpers, and enums from here.
 - **`apps/api`** is organized into thin HTTP route handlers, domain services, and repository/query modules so business logic (such as converting an upcoming event into an activity log or computing lag correlations) can be unit- and integration-tested cleanly.
 - **`apps/web`** never accesses PostgreSQL directly; it communicates exclusively through typed `/api/v1/*` endpoints.
 
@@ -87,10 +87,10 @@ flowchart LR
 4. `web` invalidates TanStack Query caches for Today, Timeline, Trends, and Crash Analysis so all views reflect the new check-in immediately.
 
 #### B. Start Now → Finish Later Activity Flow (Default `/` Log Screen)
-1. On `/`, user picks a library template or enters an ad-hoc activity + polarity and clicks **Start Now**.
-2. `web` sends `POST /api/v1/activity-logs/start`; `api` inserts a row into `activity_logs` with `status = 'in_progress'`, exact `started_at`, and `impact_level = NULL` (PostgreSQL's partial unique index guarantees at most one active `in_progress` row at a time, returning `409 Conflict` if one already exists).
-3. The default **Log** screen renders a calm in-progress card showing only the start time (e.g., `Started 14:20`, no ticking timer).
-4. Later, user clicks **Finish Activity**, adjusts `started_at`/`ended_at` if needed (with `ended_at` defaulting to now and duration auto-calculated), sets the actual `impact_level` (`1–5`), and submits `POST /api/v1/activity-logs/:id/finish` — transitioning the row to `status = 'completed'` so it enters Today, Timeline, and Lag Correlation analytics. (Or user clicks **Discard**, calling `DELETE /api/v1/activity-logs/:id`.)
+1. On `/`, user picks a library template or enters an ad-hoc activity + expected outcome (`draining | restorative | neutral`), optionally records a new starting fatigue check-in (`1–10`) or attaches an existing check-in, and clicks **Start Activity**.
+2. `web` sends `POST /api/v1/activity-logs/start`; `api` runs a transaction that creates any inline `fatigue_entries` row and inserts a row into `activity_logs` with `status = 'in_progress'`, exact `started_at`, optional `start_fatigue_entry_id`, and `end_fatigue_entry_id = NULL` (PostgreSQL's partial unique index guarantees at most one active `in_progress` row at a time, returning `409 Conflict` if one already exists).
+3. The default **Log** screen renders a calm in-progress card showing only the start time (e.g., `Started 14:20`, plus starting fatigue if recorded; no ticking timer).
+4. Later, user clicks **Finish Activity**, adjusts `started_at`/`ended_at` if needed (with `ended_at` defaulting to now and duration auto-calculated), optionally adds/edits the starting fatigue check-in, records or attaches the **mandatory ending fatigue check-in** (`1–10`), and submits `POST /api/v1/activity-logs/:id/finish` — atomically creating any new check-in row(s) and transitioning the activity to `status = 'completed'` so it enters Today, Timeline, and (in Phase 4) Analytics. (Or user clicks **Discard**, calling `DELETE /api/v1/activity-logs/:id`, which removes the activity while keeping any linked starting check-in as a standalone `fatigue_entries` row.)
 
 #### C. Daily Context Quick-Add & Copy from Yesterday (Default `/` Log Screen, `/today`, `/timeline`)
 1. On `/`, a compact, collapsed-by-default **Daily Context** strip expands inline to pick a reusable factor template (`daily_factor_templates`, e.g., `Illness` or `High stress`) or type a one-off label plus optional notes (no severity rating), sending `POST /api/v1/daily-context` for a single New Zealand calendar date (`entryDate`).
@@ -99,11 +99,12 @@ flowchart LR
 
 #### D. Post-Event Conversion to Activity Log (`/today` & `/library`)
 1. User views past single-day `upcoming_events` whose `event_date < today` (in `Pacific/Auckland`) and `status = 'upcoming'` on the review-only **Today** screen (`/today`) or Events tab.
-2. User clicks **Log as Activity**, confirming/adjusting `kind` and setting the required actual `impact_level` (`1–5`), `duration_minutes`, or `notes` (comparing against `expected_impact` if one was recorded).
+2. User clicks **Log as Activity**, confirming/adjusting expected outcome `kind` (`draining | restorative | neutral`), optionally recording or attaching a starting fatigue check-in, recording or attaching the mandatory ending fatigue check-in (`1–10`), and setting optional `duration_minutes` or `notes`.
 3. `web` sends `POST /api/v1/events/:id/convert`.
 4. `api` runs a **single PostgreSQL transaction**:
    - Verifies the event is still `status = 'upcoming'` (returning `409 Conflict` if already converted, cancelled, or dismissed)
-   - Inserts a new completed row into `activity_logs` (`status = 'completed'`, `source_event_id = :id`, carrying forward `upcoming_events.start_time` into `started_at` / `time_of_day` when not explicitly overridden)
+   - Creates any inline `fatigue_entries` row(s) and verifies any attached existing check-in IDs
+   - Inserts a new completed row into `activity_logs` (`status = 'completed'`, `source_event_id = :id`, `start_fatigue_entry_id`, `end_fatigue_entry_id`, carrying forward `upcoming_events.start_time` into `started_at` / `time_of_day` when not explicitly overridden)
    - Updates `upcoming_events.status = 'converted'`
 5. The event now feeds directly into Today, Timeline, and (in Phase 4) analytical views without duplicate entries.
 

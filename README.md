@@ -38,6 +38,7 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 | [ADR-003](docs/adrs/003-local-only-docker-no-auth.md) | Local-Only Docker Deployment (`127.0.0.1`) with No Authentication |
 | [ADR-004](docs/adrs/004-ai-accessibility-and-antigravity-maintainability.md) | AI-Accessible Data Layer & Antigravity-First Maintainability |
 | [ADR-005](docs/adrs/005-containerized-playwright-e2e-testing.md) | Containerized Playwright E2E Suite Against an Isolated Ephemeral Test Stack |
+| [ADR-006](docs/adrs/006-activity-fatigue-checkins-over-impact-scale.md) | Linked Fatigue Check-Ins & Expected Outcome Replacing the 1–5 Activity Impact Scale |
 
 ---
 

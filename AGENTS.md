@@ -14,7 +14,7 @@ This repository is 100% authored and maintained by Google Antigravity. Before ma
 - `docs/testing-and-e2e.md` — Isolated ephemeral test stack, containerized Playwright E2E harness, runtime hygiene
 - `docs/project-scaffolding.md` — Target folder layout, quality gates, and phased roadmap
 - `docs/completion-reports/` — Phase completion reports, verification evidence, and design deviations
-- `docs/adrs/001`–`005` — Accepted architectural decisions (do not reverse without explicit user approval)
+- `docs/adrs/001`–`006` — Accepted architectural decisions (do not reverse without explicit user approval)
 
 ## Hard Architectural Invariants
 

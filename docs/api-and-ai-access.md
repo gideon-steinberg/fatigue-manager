@@ -1,6 +1,6 @@
 # Fatigue Manager — API Contract & AI Accessibility
 
-> **Status:** Architecture Baseline  
+> **Status:** Updated Architecture Baseline (Phase 1.5 Activity Check-In Redesign — see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **API Style:** RESTful JSON over HTTP (`/api/v1`) with OpenAPI 3.1 auto-generation  
 > **AI Access:** 3-layer design tailored for ad-hoc analysis in Google Antigravity
 
@@ -52,30 +52,37 @@
 ### 2.3 Fatigue Check-Ins
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/fatigue-entries` | List check-ins (default sort: `entry_date DESC, recorded_at DESC`). Query params: `from` (`YYYY-MM-DD`), `to` (`YYYY-MM-DD`), `crashOnly` (`boolean`). |
-| `POST` | `/api/v1/fatigue-entries` | Create a new check-in (`fatigueLevel` 1–10, optional `entryDate` defaulting to today in `Pacific/Auckland` — the sole source of truth for day placement, optional `timeOfDay` defaulting from current `Pacific/Auckland` wall-clock time on today's entries or chosen manually on retroactive entries, `isCrashFlare?`, `notes?`). `recordedAt` is stamped as an audit timestamp recording when the entry was logged and may validly disagree with retroactive `entryDate` (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)). |
-| `PATCH` | `/api/v1/fatigue-entries/:id` | Edit an existing check-in (`entryDate`, `timeOfDay`, `fatigueLevel`, `isCrashFlare`, `notes`; preserves the `recordedAt` audit timestamp unaltered). |
-| `DELETE` | `/api/v1/fatigue-entries/:id` | Delete a check-in. |
+| `GET` | `/api/v1/fatigue-entries` | List check-ins (default sort: `entry_date DESC, recorded_at DESC`). Query params: `from` (`YYYY-MM-DD`), `to` (`YYYY-MM-DD`), `crashOnly` (`boolean`). Each entry includes `linkedActivities: Array<{ activityLogId, activityName, role: 'start' \| 'end' }>` so Today, Timeline, and existing-check-in pickers can show linked activity context without extra round-trips. |
+| `POST` | `/api/v1/fatigue-entries` | Create a new standalone check-in (`fatigueLevel` 1–10, optional `entryDate` defaulting to today in `Pacific/Auckland` — the sole source of truth for day placement, optional `timeOfDay` defaulting from current `Pacific/Auckland` wall-clock time on today's entries or chosen manually on retroactive entries, `isCrashFlare?`, `notes?`). `recordedAt` is stamped as an audit timestamp recording when the entry was logged and may validly disagree with retroactive `entryDate` (see [ADR-002](adrs/002-postgres-drizzle-and-sql-views.md)). |
+| `PATCH` | `/api/v1/fatigue-entries/:id` | Edit an existing check-in (`entryDate`, `timeOfDay`, `fatigueLevel`, `isCrashFlare`, `notes`; preserves the `recordedAt` audit timestamp unaltered). Changes immediately reflect on any activities linked to this check-in. |
+| `DELETE` | `/api/v1/fatigue-entries/:id` | Delete a check-in. Returns `409 Conflict` (`FATIGUE_ENTRY_LINKED_AS_ACTIVITY_END`, including the linked activity name(s) and ID(s)) if the check-in is currently referenced as any activity's mandatory `end_fatigue_entry_id`. If referenced only as an optional `start_fatigue_entry_id`, deletion succeeds and cleanly unlinks `start_fatigue_entry_id` (`ON DELETE SET NULL`). |
 
 ### 2.4 Reusable Activity Library (`activity_templates`)
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/activity-templates` | List templates (default sort: `lower(name) ASC`). Query params: `kind` (`draining` \| `restorative`), `includeArchived` (`boolean`, default `false`). |
-| `POST` | `/api/v1/activity-templates` | Create a draining or restorative activity template (`name` trimmed, `kind`, `defaultImpact?` 1–5, `category?`, `defaultDurationMinutes?`, `notes?`). Returns `409 Conflict` if an active template with the same normalized `(lower(trim(name)), kind)` already exists. |
-| `PATCH` | `/api/v1/activity-templates/:id` | Update template fields (including setting or clearing nullable fields like `defaultImpact`; does not alter historical `activity_logs` snapshots). Returns `409 Conflict` if renaming/changing `kind` collides with an existing active template's `(lower(trim(name)), kind)`. |
+| `GET` | `/api/v1/activity-templates` | List templates (default sort: `lower(name) ASC`). Query params: `kind` (`draining` \| `restorative` \| `neutral`), `includeArchived` (`boolean`, default `false`). |
+| `POST` | `/api/v1/activity-templates` | Create an activity template (`name` trimmed, `kind` expected outcome `draining` \| `restorative` \| `neutral`, `category?`, `defaultDurationMinutes?`, `notes?`). Returns `409 Conflict` if an active template with the same normalized `(lower(trim(name)), kind)` already exists. |
+| `PATCH` | `/api/v1/activity-templates/:id` | Update template fields (does not alter historical `activity_logs` snapshots). Returns `409 Conflict` if renaming/changing `kind` collides with an existing active template's `(lower(trim(name)), kind)`. |
 | `POST` | `/api/v1/activity-templates/:id/archive` | Soft-archive template (`archived_at = now()`). |
 | `POST` | `/api/v1/activity-templates/:id/restore` | Unarchive template (`archived_at = NULL`). Returns `409 Conflict` if an active template with the same normalized `(lower(trim(name)), kind)` already exists. |
 
 ### 2.5 Daily Activity Logs (`activity_logs`)
+
+**Shared Check-In Input Shape (`ActivityCheckInInput`):** Wherever an activity endpoint accepts a starting (`startFatigueCheckIn`, optional) or ending (`endFatigueCheckIn`, mandatory on newly completed activities) fatigue check-in, callers pass a discriminated union:
+- **Create a new check-in inline:** `{ mode: "new", fatigueLevel: 1..10, isCrashFlare?: boolean, timeOfDay?: TimeOfDay, notes?: string | null }` — atomically inserted into `fatigue_entries` inside the same database transaction (inheriting `activity_date` and deriving `timeOfDay` from `startedAt` / `endedAt` / activity `timeOfDay` in `Pacific/Auckland` when omitted).
+- **Attach an existing check-in:** `{ mode: "existing", fatigueEntryId: UUID }` — validates the referenced `fatigue_entries` row exists (returning `404` if missing) and links it directly without creating a duplicate check-in. Shared check-ins across back-to-back activities are allowed; linking the exact same check-in ID to both start and end on a single activity is rejected with `400 VALIDATION_ERROR`.
+
+Each serialized `ActivityLog` includes `startFatigueEntryId`, `endFatigueEntryId`, and hydrated `startFatigueEntry` / `endFatigueEntry` summary objects (`{ id, entryDate, recordedAt, timeOfDay, fatigueLevel, isCrashFlare, notes } | null`). Create/start/finish/convert responses also return `createdFatigueEntryIds: string[]` (strictly the IDs of *newly created* `fatigue_entries` rows from that call, never pre-existing attached IDs) so the UI's 1-click Undo toast can cleanly revert brand-new check-ins alongside the activity.
+
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/activity-logs` | List logged activities (default sort: `activity_date DESC, started_at DESC NULLS LAST, created_at DESC`). Query params: `from`, `to`, `kind`, `category`, `templateId`, `status` (`completed` \| `in_progress` \| `all`, default `completed`). |
+| `GET` | `/api/v1/activity-logs` | List logged activities (default sort: `activity_date DESC, started_at DESC NULLS LAST, created_at DESC`). Query params: `from`, `to`, `kind` (`draining` \| `restorative` \| `neutral`), `category`, `templateId`, `status` (`completed` \| `in_progress` \| `all`, default `completed`). |
 | `GET` | `/api/v1/activity-logs/in-progress` | Return the single currently in-progress activity (`{ activity: ActivityLog \| null }`, always `200 OK` so an empty state never triggers a `404`). |
-| `POST` | `/api/v1/activity-logs` | Log a **completed** activity directly in one step (either by `activityTemplateId` with optional overrides—prefilling `category` from the template when omitted, and requiring `impactLevel` 1–5 whenever the template has no `defaultImpact`; if `kind` is overridden away from the template's polarity, `activity_template_id` is cleared to `NULL` so logs never mix polarities under one template—or ad-hoc with `activityName` + `kind` + `impactLevel`; accepts optional `category`, `startedAt`, `endedAt`, `durationMinutes`, `timeOfDay`, `notes`). Shared Zod validation rejects `endedAt` without `startedAt` or `endedAt < startedAt` (matching DB `chk_activity_logs_time_order`). |
-| `POST` | `/api/v1/activity-logs/start` | Start a new **in-progress** activity (`activityTemplateId` or `activityName` + `kind`, optional `category` prefilled from the template when omitted, optional `startedAt` defaulting to current `Pacific/Auckland` time, optional `notes`; no `impactLevel` required yet; overriding `kind` away from a template's polarity clears `activity_template_id`). Returns `201 Created` with `status: "in_progress"`, or `409 Conflict` (`ACTIVE_ACTIVITY_EXISTS`, returning the active activity summary) if another activity is already in progress. |
-| `POST` | `/api/v1/activity-logs/:id/finish` | Finish an in-progress activity: requires actual `impactLevel` (`1–5`), accepts optional `endedAt` (defaults to current `Pacific/Auckland` time, must be `>= startedAt`), optional `startedAt` adjustment, optional `durationMinutes` override (otherwise auto-calculates `Math.max(1, Math.round((endedAt - startedAt) / 60000))`), optional `activityDate` / `timeOfDay` overrides, and optional `category` / `notes`. Transitions `status` to `"completed"`. |
-| `PATCH` | `/api/v1/activity-logs/:id` | Update a logged activity (on completed logs: `activityDate`, `activityName`, `kind`—clearing `activity_template_id` if flipped away from the linked template's polarity—`category`, `impactLevel`, `startedAt`, `endedAt`, `durationMinutes`, `timeOfDay`, `notes`; when `startedAt` or `endedAt` is updated on a completed log with both timestamps present and `durationMinutes` is omitted, `durationMinutes` is automatically recalculated from `endedAt - startedAt`; on in-progress logs: `startedAt`—which auto-syncs `activityDate` and `timeOfDay` unless explicitly overridden—`category`, `notes`, `activityName`, `kind`). |
-| `DELETE` | `/api/v1/activity-logs/:id` | Delete a completed activity log **or** discard an in-progress activity cleanly. |
+| `POST` | `/api/v1/activity-logs` | Atomically log a **completed** activity directly in one step: accepts either `activityTemplateId` (prefilling `category` and expected outcome `kind` when omitted; overriding `kind` away from the template's expected outcome clears `activity_template_id` to `NULL`) or ad-hoc `activityName` + `kind` (`draining` \| `restorative` \| `neutral`), plus **optional** `startFatigueCheckIn` (`ActivityCheckInInput`), **mandatory** `endFatigueCheckIn` (`ActivityCheckInInput`), and optional `activityDate`, `category`, `startedAt`, `endedAt`, `durationMinutes`, `timeOfDay`, `notes`. Rejects `endedAt` without `startedAt`, `endedAt < startedAt`, or identical start/end check-in IDs. Returns `{ activity, createdFatigueEntryIds }`. |
+| `POST` | `/api/v1/activity-logs/start` | Atomically start a new **in-progress** activity (`activityTemplateId` or `activityName` + `kind`, optional `category` prefilled from the template when omitted, optional `startedAt` defaulting to current `Pacific/Auckland` time, optional `startFatigueCheckIn` [`ActivityCheckInInput`], optional `notes`; no ending check-in yet; overriding `kind` away from a template's expected outcome clears `activity_template_id`). Returns `201 Created` with `{ activity, createdFatigueEntryIds }` (`status: "in_progress"`), or `409 Conflict` (`ACTIVE_ACTIVITY_EXISTS`, returning the active activity summary) if another activity is already in progress. |
+| `POST` | `/api/v1/activity-logs/:id/finish` | Atomically finish an in-progress activity: **requires** `endFatigueCheckIn` (`ActivityCheckInInput`), optionally accepts `startFatigueCheckIn` (`ActivityCheckInInput \| null` to add, replace, or clear the starting check-in at finish time), optional `endedAt` (defaults to current `Pacific/Auckland` time, must be `>= startedAt`), optional `startedAt` adjustment, optional `durationMinutes` override (otherwise auto-calculates `Math.max(1, Math.round((endedAt - startedAt) / 60000))`), optional `activityDate` / `timeOfDay` overrides, and optional `category` / `notes`. Transitions `status` to `"completed"` and returns `{ activity, createdFatigueEntryIds }`. |
+| `PATCH` | `/api/v1/activity-logs/:id` | Update a logged activity. On completed logs: `activityDate`, `activityName`, `kind` (clearing `activity_template_id` if flipped away from the linked template's expected outcome), `category`, `startFatigueCheckIn` (`ActivityCheckInInput \| null`), `endFatigueCheckIn` (`ActivityCheckInInput` — cannot be cleared to `null` on a completed log), `startedAt`, `endedAt`, `durationMinutes` (auto-recalculated when `startedAt`/`endedAt` change without an explicit override), `timeOfDay`, `notes`. On in-progress logs: `startedAt` (auto-syncs `activityDate` and `timeOfDay` unless explicitly overridden), `startFatigueCheckIn` (`ActivityCheckInInput \| null`), `category`, `notes`, `activityName`, `kind`. |
+| `DELETE` | `/api/v1/activity-logs/:id` | Delete a completed activity log **or** discard an in-progress activity cleanly. **Preserves** any linked `start_fatigue_entry_id` and `end_fatigue_entry_id` rows in `fatigue_entries` as standalone check-ins. *(For 1-click Undo immediately after logging, the UI deletes the activity first and then calls `DELETE /api/v1/fatigue-entries/:id` only for IDs in `createdFatigueEntryIds`.)* |
 
 ### 2.6 Reusable Daily Factor Library (`daily_factor_templates`) & Daily Context Entries (`daily_context_entries`)
 | Method | Endpoint | Purpose |
@@ -96,25 +103,25 @@
 |---|---|---|
 | `GET` | `/api/v1/events` | List single-day events (default sort: `event_date ASC, start_time ASC NULLS LAST, created_at ASC`). Query params: `status`, `from`, `to`. |
 | `GET` | `/api/v1/events/pending-conversion` | Return events where `status = 'upcoming'` and `event_date < today` (strictly past calendar days evaluated in `Pacific/Auckland`, sorted `event_date ASC, start_time ASC NULLS LAST`) so the UI gently prompts conversion only after an event's day has passed. |
-| `POST` | `/api/v1/events` | Create a strictly single-day upcoming event (`title`, `eventDate`, `startTime?`, `kind?` defaulting to `'draining'` or linked template's `kind`, `expectedImpact?` 1–5, `activityTemplateId?`, `notes?`). Multi-day spans are not supported; events crossing a sleep boundary are logged as separate per-day entries. |
-| `PATCH` | `/api/v1/events/:id` | Edit event details (including `kind` and setting or clearing `expectedImpact`) or change status (`completed_without_log`, `cancelled`). |
-| `POST` | `/api/v1/events/:id/convert` | Atomically verifies `status = 'upcoming'` (returning `409 Conflict` if already `converted`, `completed_without_log`, or `cancelled`), creates a completed `activity_logs` entry (requiring actual `impactLevel` 1–5, plus optional `kind?`, `category?`—prefilled from the linked template's `category` when omitted—`startedAt?`, `durationMinutes?`, `timeOfDay?`, `notes?`, `activityDate?`, carrying `upcoming_events.start_time` forward into `startedAt` and `timeOfDay` in `Pacific/Auckland` when not explicitly overridden), and sets `upcoming_events.status = 'converted'`. |
+| `POST` | `/api/v1/events` | Create a strictly single-day upcoming event (`title`, `eventDate`, `startTime?`, `kind?` expected outcome defaulting to `'draining'` or linked template's `kind`, `activityTemplateId?`, `notes?`). Multi-day spans are not supported; events crossing a sleep boundary are logged as separate per-day entries. |
+| `PATCH` | `/api/v1/events/:id` | Edit event details (including expected outcome `kind`) or change status (`completed_without_log`, `cancelled`). |
+| `POST` | `/api/v1/events/:id/convert` | Atomically verifies `status = 'upcoming'` (returning `409 Conflict` if already `converted`, `completed_without_log`, or `cancelled`), creates any inline check-in(s) and a completed `activity_logs` entry (accepting optional `startFatigueCheckIn` and requiring mandatory `endFatigueCheckIn` [`ActivityCheckInInput`], plus optional `kind?`, `category?`—prefilled from the linked template's `category` when omitted—`startedAt?`, `durationMinutes?`, `timeOfDay?`, `notes?`, `activityDate?`, carrying `upcoming_events.start_time` forward into `startedAt` and `timeOfDay` in `Pacific/Auckland` when not explicitly overridden), sets `upcoming_events.status = 'converted'`, and returns `{ activity, createdFatigueEntryIds }`. |
 | `DELETE` | `/api/v1/events/:id` | Delete an event. |
 
 ### 2.8 Unified Timeline (MVP) & Pattern Discovery Analytics (Post-MVP / Final Phase 4)
 | Method | Endpoint | Phase | Purpose |
 |---|---|---|---|
-| `GET` | `/api/v1/timeline` | **MVP (Phase 3)** | Query params: `from`, `to`. Returns day-by-day grouped payload anchored to NZ calendar dates containing day-level `dailyContext` entries, individual fatigue check-ins (using `entry_date` as source of truth and never showing a retroactive `recorded_at` clock time as an `entry_date` wall-clock time), **completed** draining & restorative activity logs, and **active upcoming** single-day events (`status = 'upcoming'`, excluding converted/cancelled/dismissed events so converted events never appear twice). *(Automated crash flags added in Phase 4 once finalized.)* |
+| `GET` | `/api/v1/timeline` | **MVP (Phase 3)** | Query params: `from`, `to`. Returns day-by-day grouped payload anchored to NZ calendar dates containing day-level `dailyContext` entries, individual fatigue check-ins (using `entry_date` as source of truth, never showing a retroactive `recorded_at` clock time as an `entry_date` wall-clock time, and carrying `linkedActivities` badges), **completed** activity logs (with expected outcome `kind` and hydrated `startFatigueEntry` / `endFatigueEntry` summaries), and **active upcoming** single-day events (`status = 'upcoming'`, excluding converted/cancelled/dismissed events so converted events never appear twice). *(Automated crash flags added in Phase 4 once finalized.)* |
 | `GET` | `/api/v1/analytics/trends` | **Post-MVP (Phase 4 — Deferred)** | *Provisional:* Query params: `from` + `to` (taking precedence over `range`), or `range=7d\|30d\|90d` (default `30d`). Includes day-level context factor annotations for highlighting affected days; exact series fields and crash rules finalized before Phase 4 once real-world data is collected. |
-| `GET` | `/api/v1/analytics/triggers` | **Post-MVP (Phase 4 — Deferred)** | *Provisional:* Query params: `from`, `to`, `minSamples`, `kind` (`all\|draining\|restorative`), `excludeFactorTemplateIds` / `excludeFactorLabels` (optional confounder filter, e.g., excluding illness days). Exact lag-correlation formulas, confounder window semantics, activity grouping/deduplication, and restorative metrics finalized before Phase 4 once real-world data is collected. |
+| `GET` | `/api/v1/analytics/triggers` | **Post-MVP (Phase 4 — Deferred)** | *Provisional:* Query params: `from`, `to`, `minSamples`, `kind` (`all\|draining\|restorative\|neutral`), `excludeFactorTemplateIds` / `excludeFactorLabels` (optional confounder filter, e.g., excluding illness days). Exact lag-correlation formulas, immediate start→end shift & expectation-vs-reality metrics, confounder window semantics, and activity grouping/deduplication finalized before Phase 4 once real-world data is collected. |
 
 ### 2.9 One-Way Data Export (No JSON/CSV Import)
 > **Scope Boundary:** Export endpoints are strictly **one-way** for data portability and ad-hoc AI analysis. In-app JSON or CSV import is explicitly out of scope; PostgreSQL `pg_dump` / `pg_restore` (`scripts/backup-db.ps1` and `scripts/restore-db.ps1`) is the sole supported backup and restore mechanism.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/api/v1/export/json` | Full structured one-way JSON snapshot of settings, activity templates, daily factor templates, fatigue entries, activity logs (including `status`, `category`, `startedAt`, `endedAt`), daily context entries, and events (optional `from`/`to` filter scopes date-bound records while still exporting `settings`, `activityTemplates`, and `dailyFactorTemplates` in full so foreign-key references stay resolvable). Includes schema version & export timestamp metadata. |
-| `GET` | `/api/v1/export/csv` | Query params: `dataset` (`fatigue_entries` \| `activity_logs` \| `daily_context_entries` \| `upcoming_events`, plus `daily_summary` added in Phase 4), optional `from`/`to`. Returns RFC 4180 CSV with `Content-Disposition: attachment` (`activity_logs` exports completed activities by default, including `category`). |
+| `GET` | `/api/v1/export/json` | Full structured one-way JSON snapshot of settings, activity templates, daily factor templates, fatigue entries, activity logs (including `status`, `kind`, `category`, `startFatigueEntryId`, `endFatigueEntryId`, `startedAt`, `endedAt`), daily context entries, and events (optional `from`/`to` filter scopes date-bound records while still exporting `settings`, `activityTemplates`, and `dailyFactorTemplates` in full so foreign-key references stay resolvable). Includes schema version & export timestamp metadata. |
+| `GET` | `/api/v1/export/csv` | Query params: `dataset` (`fatigue_entries` \| `activity_logs` \| `daily_context_entries` \| `upcoming_events`, plus `daily_summary` added in Phase 4), optional `from`/`to`. Returns RFC 4180 CSV with `Content-Disposition: attachment` (`activity_logs` exports completed activities by default, including `kind`, `category`, `start_fatigue_entry_id`, `start_fatigue_level`, `end_fatigue_entry_id`, and `end_fatigue_level`). |
 
 ---
 
@@ -149,8 +156,10 @@ SELECT
   item_type,
   time_of_day,
   title,
-  score_or_impact,
-  polarity,
+  fatigue_level,
+  start_fatigue_level,
+  end_fatigue_level,
+  expected_outcome,
   category,
   is_crash_flare,
   recorded_at,
@@ -175,19 +184,20 @@ FROM fatigue_entries f
 GROUP BY has_illness;
 ```
 
-**3. Expected vs. actual drain on converted single-day upcoming events (available in Phase 2+):**
+**3. Expected outcome vs. immediate observed fatigue shift on completed activities (available in Phase 1.5+):**
 ```sql
 SELECT
-  e.title,
-  e.event_date,
-  e.kind,
-  e.expected_impact,
-  l.impact_level AS actual_impact,
-  (l.impact_level - e.expected_impact) AS surprise_delta
-FROM upcoming_events e
-JOIN activity_logs l ON l.source_event_id = e.id
-WHERE e.expected_impact IS NOT NULL
-ORDER BY e.event_date DESC;
+  l.activity_name,
+  l.kind AS expected_outcome,
+  COUNT(*) AS occurrences_with_both_checkins,
+  ROUND(AVG(fe_end.fatigue_level - fe_start.fatigue_level), 2) AS avg_immediate_fatigue_delta,
+  ROUND(AVG(fe_end.fatigue_level), 2) AS avg_end_fatigue
+FROM activity_logs l
+JOIN fatigue_entries fe_start ON fe_start.id = l.start_fatigue_entry_id
+JOIN fatigue_entries fe_end ON fe_end.id = l.end_fatigue_entry_id
+WHERE l.status = 'completed'
+GROUP BY l.activity_name, l.kind
+ORDER BY avg_immediate_fatigue_delta DESC;
 ```
 
 **4. Provisional Phase 4 exploratory query *(illustrative — exact analytical view schema & grouping finalized before Phase 4)*:**

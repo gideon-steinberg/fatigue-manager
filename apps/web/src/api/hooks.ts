@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   ActivityKind,
   ActivityLog,
+  ActivityLogMutationResponse,
   ActivityLogsResponse,
   ActivityTemplate,
   ActivityTemplatesResponse,
@@ -49,9 +50,13 @@ export const queryKeys = {
 
 // --- Fatigue Entries ---
 
-export function useFatigueEntries(params?: { from?: string; to?: string; crashOnly?: boolean }) {
+export function useFatigueEntries(
+  params?: { from?: string; to?: string; crashOnly?: boolean },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: queryKeys.fatigueEntries(params),
+    enabled: options?.enabled ?? true,
     queryFn: async () => {
       const qs = buildQueryString({
         from: params?.from,
@@ -82,6 +87,7 @@ export function useUpdateFatigueEntry() {
       apiRequest<FatigueEntry>(`/api/v1/fatigue-entries/${id}`, { method: 'PATCH', body: input }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
+      void qc.invalidateQueries({ queryKey: ['activityLogs'] });
     },
   });
 }
@@ -93,6 +99,7 @@ export function useDeleteFatigueEntry() {
       apiRequest<void>(`/api/v1/fatigue-entries/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
+      void qc.invalidateQueries({ queryKey: ['activityLogs'] });
     },
   });
 }
@@ -197,9 +204,13 @@ export function useCreateActivityLog() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateActivityLogInput) =>
-      apiRequest<ActivityLog>('/api/v1/activity-logs', { method: 'POST', body: input }),
+      apiRequest<ActivityLogMutationResponse>('/api/v1/activity-logs', {
+        method: 'POST',
+        body: input,
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
+      void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
     },
   });
 }
@@ -208,9 +219,13 @@ export function useStartActivityLog() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: StartActivityLogInput) =>
-      apiRequest<ActivityLog>('/api/v1/activity-logs/start', { method: 'POST', body: input }),
+      apiRequest<ActivityLogMutationResponse>('/api/v1/activity-logs/start', {
+        method: 'POST',
+        body: input,
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
+      void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
     },
   });
 }
@@ -219,12 +234,13 @@ export function useFinishActivityLog() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: FinishActivityLogInput }) =>
-      apiRequest<ActivityLog>(`/api/v1/activity-logs/${id}/finish`, {
+      apiRequest<ActivityLogMutationResponse>(`/api/v1/activity-logs/${id}/finish`, {
         method: 'POST',
         body: input,
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
+      void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
     },
   });
 }
@@ -236,6 +252,7 @@ export function useUpdateActivityLog() {
       apiRequest<ActivityLog>(`/api/v1/activity-logs/${id}`, { method: 'PATCH', body: input }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
+      void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
     },
   });
 }
@@ -247,6 +264,7 @@ export function useDeleteActivityLog() {
       apiRequest<void>(`/api/v1/activity-logs/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['activityLogs'] });
+      void qc.invalidateQueries({ queryKey: ['fatigueEntries'] });
     },
   });
 }

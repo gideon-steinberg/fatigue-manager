@@ -154,4 +154,67 @@ test.describe('Phase 1 — Fatigue Check-Ins (FR-1, FR-7)', () => {
     expect(yestData.items).toHaveLength(1);
     expect(yestData.items[0]?.notes).toBe('Retroactive morning entry');
   });
+
+  test('blocks deleting an activity ending check-in (409) while allowing deletion of a starting check-in', async ({
+    page,
+    request,
+    runtimeHygiene,
+  }) => {
+    runtimeHygiene.allowStatus(409);
+
+    const todayNz = getTodayNz();
+    const logRes = await request.post('/api/v1/activity-logs', {
+      data: {
+        activityName: 'Grocery run',
+        kind: 'draining',
+        activityDate: todayNz,
+        startFatigueCheckIn: { mode: 'new', fatigueLevel: 4, notes: 'Before groceries' },
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7, notes: 'After groceries' },
+      },
+    });
+    expect(logRes.status()).toBe(201);
+    const { activity } = (await logRes.json()) as {
+      activity: { id: string; startFatigueEntryId: string; endFatigueEntryId: string };
+    };
+
+    await page.goto('/today');
+
+    // Both check-ins show linked-activity tags
+    await expect(page.getByTestId(`today-fatigue-link-${activity.id}-start`)).toContainText(
+      'Start · Grocery run',
+    );
+    await expect(page.getByTestId(`today-fatigue-link-${activity.id}-end`)).toContainText(
+      'End · Grocery run',
+    );
+
+    // Attempting to delete the ending check-in returns 409 and displays calm inline message naming the activity
+    const endItem = page.getByTestId(`today-fatigue-item-${activity.endFatigueEntryId}`);
+    const blockedPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/v1/fatigue-entries/${activity.endFatigueEntryId}`) &&
+        res.request().method() === 'DELETE',
+    );
+    await endItem.getByRole('button', { name: 'Delete fatigue check-in' }).click();
+    expect((await blockedPromise).status()).toBe(409);
+    await expect(page.getByTestId('today-feed-error')).toContainText('Grocery run');
+    await expect(endItem).toBeVisible();
+
+    // Deleting the starting check-in succeeds and unlinks cleanly (activity now displays "End fatigue: 7")
+    const startItem = page.getByTestId(`today-fatigue-item-${activity.startFatigueEntryId}`);
+    const deleteStartPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/v1/fatigue-entries/${activity.startFatigueEntryId}`) &&
+        res.request().method() === 'DELETE',
+    );
+    await startItem.getByRole('button', { name: 'Delete fatigue check-in' }).click();
+    expect((await deleteStartPromise).status()).toBe(204);
+
+    await page.reload();
+    await expect(page.getByTestId(`today-activity-fatigue-${activity.id}`)).toContainText(
+      'End fatigue: 7',
+    );
+    await expect(
+      page.getByTestId(`today-fatigue-item-${activity.startFatigueEntryId}`),
+    ).toHaveCount(0);
+  });
 });

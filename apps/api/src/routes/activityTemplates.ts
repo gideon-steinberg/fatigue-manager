@@ -64,7 +64,7 @@ export const activityTemplateRoutes: FastifyPluginAsync<ActivityTemplateRouteOpt
     '/api/v1/activity-templates',
     {
       schema: {
-        summary: 'Create a reusable draining or restorative activity template',
+        summary: 'Create a reusable draining, restorative, or neutral activity template',
         tags: ['Activity Library'],
         body: CreateActivityTemplateSchema,
         response: {
@@ -81,7 +81,6 @@ export const activityTemplateRoutes: FastifyPluginAsync<ActivityTemplateRouteOpt
           .values({
             name: body.name.trim(),
             kind: body.kind,
-            defaultImpact: body.defaultImpact ?? null,
             category: normalizeOptionalText(body.category),
             defaultDurationMinutes: body.defaultDurationMinutes ?? null,
             notes: normalizeOptionalText(body.notes),
@@ -140,9 +139,6 @@ export const activityTemplateRoutes: FastifyPluginAsync<ActivityTemplateRouteOpt
       }
       if (body.kind !== undefined) {
         updates.kind = body.kind;
-      }
-      if (body.defaultImpact !== undefined) {
-        updates.defaultImpact = body.defaultImpact;
       }
       if (body.category !== undefined) {
         updates.category = normalizeOptionalText(body.category);

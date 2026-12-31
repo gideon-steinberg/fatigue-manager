@@ -1,4 +1,5 @@
 import { formatStartedAtLabel, getNzDateString, type ActivityLog } from '@fatigue/shared';
+import { ACTIVITY_KIND_META, getFatigueBadgeColors } from './activityKindMeta';
 
 interface InProgressActivityCardProps {
   activity: ActivityLog;
@@ -14,10 +15,12 @@ export function InProgressActivityCard({
   discardPending,
 }: InProgressActivityCardProps) {
   const todayNz = getNzDateString();
-  const isDraining = activity.kind === 'draining';
+  const kindMeta = ACTIVITY_KIND_META[activity.kind];
   const startedLabel = activity.startedAt
     ? formatStartedAtLabel(activity.startedAt, todayNz)
     : 'In progress';
+  const startFatigue = activity.startFatigueEntry;
+  const startColors = startFatigue ? getFatigueBadgeColors(startFatigue.fatigueLevel) : null;
 
   return (
     <div
@@ -25,18 +28,18 @@ export function InProgressActivityCard({
       className="flex items-center justify-between gap-4 rounded-xl border px-5 py-4"
       style={{
         backgroundColor: 'var(--bg-surface)',
-        borderColor: isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)',
+        borderColor: kindMeta.accent,
       }}
     >
       <div className="flex flex-wrap items-center gap-3">
         <span
           className="rounded-md px-2.5 py-1 text-xs font-semibold"
           style={{
-            backgroundColor: isDraining ? 'var(--accent-drain-soft)' : 'var(--accent-restore-soft)',
-            color: isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)',
+            backgroundColor: kindMeta.soft,
+            color: kindMeta.accent,
           }}
         >
-          {isDraining ? '− Draining' : '+ Restorative'}
+          {kindMeta.badgeText}
         </span>
 
         <div className="flex flex-wrap items-baseline gap-2">
@@ -59,6 +62,30 @@ export function InProgressActivityCard({
           >
             · {startedLabel}
           </span>
+          {startFatigue && startColors && (
+            <span
+              data-testid="in-progress-start-fatigue"
+              className="rounded-md px-2 py-0.5 text-xs font-semibold"
+              style={{
+                backgroundColor: startColors.bg,
+                color: startColors.color,
+              }}
+            >
+              Start fatigue: {startFatigue.fatigueLevel}
+            </span>
+          )}
+          {startFatigue?.isCrashFlare && (
+            <span
+              className="rounded-full border px-2 py-0.5 text-xs font-semibold"
+              style={{
+                backgroundColor: 'var(--accent-crash-soft)',
+                borderColor: 'var(--accent-crash)',
+                color: 'var(--accent-crash)',
+              }}
+            >
+              Crash / PEM
+            </span>
+          )}
         </div>
       </div>
 

@@ -14,15 +14,30 @@ import {
   getNzDateString,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
-import { fatigueEntries } from '../db/schema.js';
+import { activityLogs, fatigueEntries } from '../db/schema.js';
 import { serializeFatigueEntry } from '../db/serializers.js';
-import { buildErrorEnvelope, normalizeOptionalText } from '../utils/errors.js';
+import { fetchLinkedActivitiesByFatigueIds } from '../services/activityCheckIns.js';
+import {
+  buildErrorEnvelope,
+  isPgForeignKeyViolation,
+  normalizeOptionalText,
+} from '../utils/errors.js';
 
 export interface FatigueRouteOptions {
   db: DbClient['db'];
 }
 
 const IdParamsSchema = z.object({ id: UuidSchema });
+
+function formatLinkedEndConflictMessage(
+  linked: Array<{ id: string; activityName: string }>,
+): string {
+  if (linked.length === 1) {
+    return `Cannot delete this check-in because it is the ending check-in for "${linked[0]!.activityName}". Edit or delete the activity first.`;
+  }
+  const names = linked.map((a) => `"${a.activityName}"`).join(', ');
+  return `Cannot delete this check-in because it is the ending check-in for ${linked.length} activities (${names}). Edit or delete those activities first.`;
+}
 
 export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app, opts) => {
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
@@ -31,7 +46,7 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
     '/api/v1/fatigue-entries',
     {
       schema: {
-        summary: 'List fatigue check-ins',
+        summary: 'List fatigue check-ins with linked activity references',
         tags: ['Fatigue'],
         querystring: ListFatigueEntriesQuerySchema,
         response: {
@@ -58,7 +73,14 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
         .where(conditions.length > 0 ? and(...conditions) : undefined)
         .orderBy(desc(fatigueEntries.entryDate), desc(fatigueEntries.recordedAt));
 
-      return { items: rows.map(serializeFatigueEntry) };
+      const linkedMap = await fetchLinkedActivitiesByFatigueIds(
+        opts.db,
+        rows.map((r) => r.id),
+      );
+
+      return {
+        items: rows.map((row) => serializeFatigueEntry(row, linkedMap.get(row.id) ?? [])),
+      };
     },
   );
 
@@ -66,7 +88,7 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
     '/api/v1/fatigue-entries',
     {
       schema: {
-        summary: 'Create a fatigue check-in',
+        summary: 'Create a standalone fatigue check-in',
         tags: ['Fatigue'],
         body: CreateFatigueEntrySchema,
         response: {
@@ -92,7 +114,7 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
         })
         .returning();
 
-      return reply.status(201).send(serializeFatigueEntry(inserted!));
+      return reply.status(201).send(serializeFatigueEntry(inserted!, []));
     },
   );
 
@@ -141,17 +163,19 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
         updates.notes = normalizeOptionalText(body.notes);
       }
 
-      if (Object.keys(updates).length === 0) {
-        return reply.status(200).send(serializeFatigueEntry(existing));
-      }
+      const finalRow =
+        Object.keys(updates).length === 0
+          ? existing
+          : (
+              await opts.db
+                .update(fatigueEntries)
+                .set(updates)
+                .where(eq(fatigueEntries.id, id))
+                .returning()
+            )[0]!;
 
-      const [updated] = await opts.db
-        .update(fatigueEntries)
-        .set(updates)
-        .where(eq(fatigueEntries.id, id))
-        .returning();
-
-      return reply.status(200).send(serializeFatigueEntry(updated!));
+      const linkedMap = await fetchLinkedActivitiesByFatigueIds(opts.db, [id]);
+      return reply.status(200).send(serializeFatigueEntry(finalRow, linkedMap.get(id) ?? []));
     },
   );
 
@@ -159,29 +183,79 @@ export const fatigueRoutes: FastifyPluginAsync<FatigueRouteOptions> = async (app
     '/api/v1/fatigue-entries/:id',
     {
       schema: {
-        summary: 'Delete a fatigue check-in',
+        summary: 'Delete a fatigue check-in (blocked if linked as an activity ending check-in)',
         tags: ['Fatigue'],
         params: IdParamsSchema,
         response: {
           204: z.null(),
           404: ApiErrorEnvelopeSchema,
+          409: ApiErrorEnvelopeSchema,
         },
       },
     },
     async (request, reply) => {
       const { id } = request.params;
-      const deleted = await opts.db
-        .delete(fatigueEntries)
-        .where(eq(fatigueEntries.id, id))
-        .returning({ id: fatigueEntries.id });
 
-      if (deleted.length === 0) {
-        return reply
-          .status(404)
-          .send(buildErrorEnvelope('NOT_FOUND', `Fatigue entry ${id} not found`));
+      const linkedAsEnd = await opts.db
+        .select({
+          id: activityLogs.id,
+          activityName: activityLogs.activityName,
+        })
+        .from(activityLogs)
+        .where(eq(activityLogs.endFatigueEntryId, id))
+        .orderBy(desc(activityLogs.activityDate), desc(activityLogs.createdAt));
+
+      if (linkedAsEnd.length > 0) {
+        return reply.status(409).send(
+          buildErrorEnvelope(
+            'FATIGUE_ENTRY_LINKED_AS_ACTIVITY_END',
+            formatLinkedEndConflictMessage(linkedAsEnd),
+            linkedAsEnd.map((a) => ({
+              path: 'linkedActivity',
+              message: `${a.activityName} (${a.id})`,
+            })),
+          ),
+        );
       }
 
-      return reply.status(204).send(null);
+      try {
+        const deleted = await opts.db
+          .delete(fatigueEntries)
+          .where(eq(fatigueEntries.id, id))
+          .returning({ id: fatigueEntries.id });
+
+        if (deleted.length === 0) {
+          return reply
+            .status(404)
+            .send(buildErrorEnvelope('NOT_FOUND', `Fatigue entry ${id} not found`));
+        }
+
+        return reply.status(204).send(null);
+      } catch (err) {
+        if (isPgForeignKeyViolation(err)) {
+          const concurrentLinked = await opts.db
+            .select({
+              id: activityLogs.id,
+              activityName: activityLogs.activityName,
+            })
+            .from(activityLogs)
+            .where(eq(activityLogs.endFatigueEntryId, id));
+
+          return reply.status(409).send(
+            buildErrorEnvelope(
+              'FATIGUE_ENTRY_LINKED_AS_ACTIVITY_END',
+              concurrentLinked.length > 0
+                ? formatLinkedEndConflictMessage(concurrentLinked)
+                : 'Cannot delete this check-in because it is linked as an activity ending check-in. Edit or delete the activity first.',
+              concurrentLinked.map((a) => ({
+                path: 'linkedActivity',
+                message: `${a.activityName} (${a.id})`,
+              })),
+            ),
+          );
+        }
+        throw err;
+      }
     },
   );
 };

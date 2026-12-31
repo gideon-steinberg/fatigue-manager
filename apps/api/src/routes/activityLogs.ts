@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { and, desc, eq, gte, lte, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import {
+  ActivityLogMutationResponseSchema,
   ActivityLogSchema,
   ActivityLogsResponseSchema,
   ApiErrorEnvelopeSchema,
@@ -16,10 +17,16 @@ import {
   computeDurationMinutes,
   deriveTimeOfDay,
   getNzDateString,
+  type TimeOfDay,
 } from '@fatigue/shared';
 import type { DbClient } from '../db/client.js';
 import { activityLogs, activityTemplates } from '../db/schema.js';
-import { serializeActivityLog } from '../db/serializers.js';
+import {
+  FatigueEntryNotFoundError,
+  SameCheckInConflictError,
+  hydrateActivityLogs,
+  resolveActivityCheckIn,
+} from '../services/activityCheckIns.js';
 import { buildErrorEnvelope, isPgUniqueViolation, normalizeOptionalText } from '../utils/errors.js';
 
 export interface ActivityLogRouteOptions {
@@ -27,6 +34,20 @@ export interface ActivityLogRouteOptions {
 }
 
 const IdParamsSchema = z.object({ id: UuidSchema });
+
+class ActiveActivityExistsError extends Error {
+  readonly active?: { id: string; activityName: string };
+
+  constructor(active?: { id: string; activityName: string }) {
+    super(
+      active
+        ? `Finish or discard "${active.activityName}" before starting another activity.`
+        : 'Another activity is already in progress. Finish or discard it first.',
+    );
+    this.name = 'ActiveActivityExistsError';
+    this.active = active;
+  }
+}
 
 export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = async (app, opts) => {
   const typedApp = app.withTypeProvider<ZodTypeProvider>();
@@ -45,12 +66,13 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
     },
     async (request) => {
       const { from, to, kind, category, templateId, status } = request.query;
-      const effectiveStatus = status ?? 'completed';
       const conditions: SQL[] = [];
 
+      const effectiveStatus = status ?? 'completed';
       if (effectiveStatus !== 'all') {
         conditions.push(eq(activityLogs.status, effectiveStatus));
       }
+
       if (from) {
         conditions.push(gte(activityLogs.activityDate, from));
       }
@@ -77,7 +99,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           desc(activityLogs.createdAt),
         );
 
-      return { items: rows.map(serializeActivityLog) };
+      return { items: await hydrateActivityLogs(opts.db, rows) };
     },
   );
 
@@ -99,7 +121,12 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         .where(eq(activityLogs.status, 'in_progress'))
         .limit(1);
 
-      return { activity: active ? serializeActivityLog(active) : null };
+      if (!active) {
+        return { activity: null };
+      }
+
+      const [hydrated] = await hydrateActivityLogs(opts.db, [active]);
+      return { activity: hydrated ?? null };
     },
   );
 
@@ -107,11 +134,11 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
     '/api/v1/activity-logs',
     {
       schema: {
-        summary: 'Log a completed activity directly in one step',
+        summary: 'Log a completed activity directly with optional start and mandatory end check-in',
         tags: ['Activities'],
         body: CreateActivityLogSchema,
         response: {
-          201: ActivityLogSchema,
+          201: ActivityLogMutationResponseSchema,
           400: ApiErrorEnvelopeSchema,
           404: ApiErrorEnvelopeSchema,
         },
@@ -140,7 +167,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       }
 
       const effectiveKind = body.kind ?? template!.kind;
-      // Clearing activityTemplateId if user flips polarity away from the template prevents cross-polarity grouping
+      // Clearing activityTemplateId if user overrides expected outcome away from the template
       const effectiveTemplateId =
         template && body.kind !== undefined && body.kind !== template.kind
           ? null
@@ -152,18 +179,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           ? normalizeOptionalText(body.category)
           : (template?.category ?? null);
 
-      const effectiveImpact = body.impactLevel ?? template?.defaultImpact ?? null;
-      if (effectiveImpact === null) {
-        return reply.status(400).send(
-          buildErrorEnvelope('VALIDATION_ERROR', 'impactLevel is required for completed logs', [
-            {
-              path: 'impactLevel',
-              message: 'Select an impact level (1-5) because the template has no default impact',
-            },
-          ]),
-        );
-      }
-
+      const now = new Date();
       const startedAt = body.startedAt ? new Date(body.startedAt) : null;
       const endedAt = body.endedAt ? new Date(body.endedAt) : null;
 
@@ -177,33 +193,91 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       }
 
       const effectiveDate =
-        body.activityDate ?? (startedAt ? getNzDateString(startedAt) : getNzDateString());
-      const effectiveTimeOfDay =
+        body.activityDate ?? (startedAt ? getNzDateString(startedAt) : getNzDateString(now));
+      const effectiveTimeOfDay: TimeOfDay | null =
         body.timeOfDay !== undefined
           ? body.timeOfDay
           : startedAt
             ? deriveTimeOfDay(startedAt)
             : null;
 
-      const [inserted] = await opts.db
-        .insert(activityLogs)
-        .values({
-          status: 'completed',
-          activityDate: effectiveDate,
-          startedAt,
-          endedAt,
-          timeOfDay: effectiveTimeOfDay,
-          activityTemplateId: effectiveTemplateId,
-          activityName: effectiveName,
-          kind: effectiveKind,
-          category: effectiveCategory,
-          impactLevel: effectiveImpact,
-          durationMinutes: effectiveDuration,
-          notes: normalizeOptionalText(body.notes),
-        })
-        .returning();
+      const startCheckInTod: TimeOfDay = startedAt
+        ? deriveTimeOfDay(startedAt)
+        : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
+      const endCheckInTod: TimeOfDay = endedAt
+        ? deriveTimeOfDay(endedAt)
+        : startedAt
+          ? deriveTimeOfDay(startedAt)
+          : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
 
-      return reply.status(201).send(serializeActivityLog(inserted!));
+      try {
+        const result = await opts.db.transaction(async (tx) => {
+          const createdFatigueEntryIds: string[] = [];
+
+          let startFatigueEntryId: string | null = null;
+          if (body.startFatigueCheckIn) {
+            const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
+              entryDate: effectiveDate,
+              timeOfDay: startCheckInTod,
+            });
+            startFatigueEntryId = resolvedStart.row.id;
+            if (resolvedStart.created) {
+              createdFatigueEntryIds.push(resolvedStart.row.id);
+            }
+          }
+
+          const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
+            entryDate: effectiveDate,
+            timeOfDay: endCheckInTod,
+          });
+          const endFatigueEntryId = resolvedEnd.row.id;
+          if (resolvedEnd.created) {
+            createdFatigueEntryIds.push(resolvedEnd.row.id);
+          }
+
+          if (startFatigueEntryId !== null && startFatigueEntryId === endFatigueEntryId) {
+            throw new SameCheckInConflictError();
+          }
+
+          const [inserted] = await tx
+            .insert(activityLogs)
+            .values({
+              status: 'completed',
+              activityDate: effectiveDate,
+              startedAt,
+              endedAt,
+              timeOfDay: effectiveTimeOfDay,
+              activityTemplateId: effectiveTemplateId,
+              activityName: effectiveName,
+              kind: effectiveKind,
+              category: effectiveCategory,
+              startFatigueEntryId,
+              endFatigueEntryId,
+              durationMinutes: effectiveDuration,
+              notes: normalizeOptionalText(body.notes),
+            })
+            .returning();
+
+          const [hydrated] = await hydrateActivityLogs(tx, [inserted!]);
+          return { activity: hydrated!, createdFatigueEntryIds };
+        });
+
+        return reply.status(201).send(result);
+      } catch (err) {
+        if (err instanceof FatigueEntryNotFoundError) {
+          return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof SameCheckInConflictError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: 'endFatigueCheckIn', message: err.message },
+              ]),
+            );
+        }
+        throw err;
+      }
     },
   );
 
@@ -211,11 +285,11 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
     '/api/v1/activity-logs/start',
     {
       schema: {
-        summary: 'Start a new in-progress activity (single active limit enforced)',
+        summary: 'Start a new in-progress activity with optional starting fatigue check-in',
         tags: ['Activities'],
         body: StartActivityLogSchema,
         response: {
-          201: ActivityLogSchema,
+          201: ActivityLogMutationResponseSchema,
           404: ApiErrorEnvelopeSchema,
           409: ApiErrorEnvelopeSchema,
         },
@@ -254,29 +328,80 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           ? normalizeOptionalText(body.category)
           : (template?.category ?? null);
       const startedAt = body.startedAt ? new Date(body.startedAt) : new Date();
+      const effectiveDate = getNzDateString(startedAt);
+      const effectiveTimeOfDay = deriveTimeOfDay(startedAt);
 
       try {
-        const [inserted] = await opts.db
-          .insert(activityLogs)
-          .values({
-            status: 'in_progress',
-            activityDate: getNzDateString(startedAt),
-            startedAt,
-            endedAt: null,
-            timeOfDay: deriveTimeOfDay(startedAt),
-            activityTemplateId: effectiveTemplateId,
-            activityName: effectiveName,
-            kind: effectiveKind,
-            category: effectiveCategory,
-            impactLevel: null,
-            durationMinutes: null,
-            notes: normalizeOptionalText(body.notes),
-            sourceEventId: null,
-          })
-          .returning();
+        const result = await opts.db.transaction(async (tx) => {
+          const [existingActive] = await tx
+            .select({ id: activityLogs.id, activityName: activityLogs.activityName })
+            .from(activityLogs)
+            .where(eq(activityLogs.status, 'in_progress'))
+            .limit(1);
 
-        return reply.status(201).send(serializeActivityLog(inserted!));
+          if (existingActive) {
+            throw new ActiveActivityExistsError(existingActive);
+          }
+
+          const createdFatigueEntryIds: string[] = [];
+          let startFatigueEntryId: string | null = null;
+
+          if (body.startFatigueCheckIn) {
+            const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
+              entryDate: effectiveDate,
+              timeOfDay: effectiveTimeOfDay,
+            });
+            startFatigueEntryId = resolvedStart.row.id;
+            if (resolvedStart.created) {
+              createdFatigueEntryIds.push(resolvedStart.row.id);
+            }
+          }
+
+          const [inserted] = await tx
+            .insert(activityLogs)
+            .values({
+              status: 'in_progress',
+              activityDate: effectiveDate,
+              startedAt,
+              endedAt: null,
+              timeOfDay: effectiveTimeOfDay,
+              activityTemplateId: effectiveTemplateId,
+              activityName: effectiveName,
+              kind: effectiveKind,
+              category: effectiveCategory,
+              startFatigueEntryId,
+              endFatigueEntryId: null,
+              durationMinutes: null,
+              notes: normalizeOptionalText(body.notes),
+              sourceEventId: null,
+            })
+            .returning();
+
+          const [hydrated] = await hydrateActivityLogs(tx, [inserted!]);
+          return { activity: hydrated!, createdFatigueEntryIds };
+        });
+
+        return reply.status(201).send(result);
       } catch (err) {
+        if (err instanceof FatigueEntryNotFoundError) {
+          return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof ActiveActivityExistsError) {
+          return reply.status(409).send(
+            buildErrorEnvelope(
+              'ACTIVE_ACTIVITY_EXISTS',
+              err.message,
+              err.active
+                ? [
+                    {
+                      path: 'activeActivity',
+                      message: `${err.active.activityName} (${err.active.id})`,
+                    },
+                  ]
+                : undefined,
+            ),
+          );
+        }
         if (isPgUniqueViolation(err, 'uq_activity_logs_single_in_progress')) {
           const [active] = await opts.db
             .select()
@@ -310,12 +435,12 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
     '/api/v1/activity-logs/:id/finish',
     {
       schema: {
-        summary: 'Finish an in-progress activity with actual impact and end time',
+        summary: 'Finish an in-progress activity with mandatory ending fatigue check-in',
         tags: ['Activities'],
         params: IdParamsSchema,
         body: FinishActivityLogSchema,
         response: {
-          200: ActivityLogSchema,
+          200: ActivityLogMutationResponseSchema,
           400: ApiErrorEnvelopeSchema,
           404: ApiErrorEnvelopeSchema,
           409: ApiErrorEnvelopeSchema,
@@ -367,24 +492,77 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
       const effectiveTimeOfDay =
         body.timeOfDay !== undefined ? body.timeOfDay : deriveTimeOfDay(effectiveStartedAt);
 
-      const [updated] = await opts.db
-        .update(activityLogs)
-        .set({
-          status: 'completed',
-          activityDate: effectiveActivityDate,
-          startedAt: effectiveStartedAt,
-          endedAt: effectiveEndedAt,
-          timeOfDay: effectiveTimeOfDay,
-          impactLevel: body.impactLevel,
-          durationMinutes: effectiveDuration,
-          category:
-            body.category !== undefined ? normalizeOptionalText(body.category) : existing.category,
-          notes: body.notes !== undefined ? normalizeOptionalText(body.notes) : existing.notes,
-        })
-        .where(eq(activityLogs.id, id))
-        .returning();
+      try {
+        const result = await opts.db.transaction(async (tx) => {
+          const createdFatigueEntryIds: string[] = [];
 
-      return reply.status(200).send(serializeActivityLog(updated!));
+          let nextStartId = existing.startFatigueEntryId;
+          if (body.startFatigueCheckIn === null) {
+            nextStartId = null;
+          } else if (body.startFatigueCheckIn !== undefined) {
+            const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
+              entryDate: effectiveActivityDate,
+              timeOfDay: deriveTimeOfDay(effectiveStartedAt),
+            });
+            nextStartId = resolvedStart.row.id;
+            if (resolvedStart.created) {
+              createdFatigueEntryIds.push(resolvedStart.row.id);
+            }
+          }
+
+          const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
+            entryDate: effectiveActivityDate,
+            timeOfDay: deriveTimeOfDay(effectiveEndedAt),
+          });
+          const nextEndId = resolvedEnd.row.id;
+          if (resolvedEnd.created) {
+            createdFatigueEntryIds.push(resolvedEnd.row.id);
+          }
+
+          if (nextStartId !== null && nextStartId === nextEndId) {
+            throw new SameCheckInConflictError();
+          }
+
+          const [updated] = await tx
+            .update(activityLogs)
+            .set({
+              status: 'completed',
+              activityDate: effectiveActivityDate,
+              startedAt: effectiveStartedAt,
+              endedAt: effectiveEndedAt,
+              timeOfDay: effectiveTimeOfDay,
+              startFatigueEntryId: nextStartId,
+              endFatigueEntryId: nextEndId,
+              durationMinutes: effectiveDuration,
+              category:
+                body.category !== undefined
+                  ? normalizeOptionalText(body.category)
+                  : existing.category,
+              notes: body.notes !== undefined ? normalizeOptionalText(body.notes) : existing.notes,
+            })
+            .where(eq(activityLogs.id, id))
+            .returning();
+
+          const [hydrated] = await hydrateActivityLogs(tx, [updated!]);
+          return { activity: hydrated!, createdFatigueEntryIds };
+        });
+
+        return reply.status(200).send(result);
+      } catch (err) {
+        if (err instanceof FatigueEntryNotFoundError) {
+          return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof SameCheckInConflictError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: 'endFatigueCheckIn', message: err.message },
+              ]),
+            );
+        }
+        throw err;
+      }
     },
   );
 
@@ -414,6 +592,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
           .send(buildErrorEnvelope('NOT_FOUND', `Activity log ${id} not found`));
       }
 
+      const now = new Date();
       const updates: Partial<typeof activityLogs.$inferInsert> = {};
 
       if (body.activityName !== undefined) {
@@ -432,9 +611,14 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         updates.notes = normalizeOptionalText(body.notes);
       }
 
+      let effectiveActivityDate = existing.activityDate;
+      let effectiveTimeOfDay: TimeOfDay | null = (existing.timeOfDay as TimeOfDay | null) ?? null;
+      let effectiveStartedAt = existing.startedAt;
+      let effectiveEndedAt = existing.endedAt;
+
       if (existing.status === 'in_progress') {
         if (
-          body.impactLevel !== undefined ||
+          body.endFatigueCheckIn !== undefined ||
           body.endedAt !== undefined ||
           body.durationMinutes !== undefined
         ) {
@@ -443,7 +627,7 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
             .send(
               buildErrorEnvelope(
                 'VALIDATION_ERROR',
-                'Cannot set impactLevel, endedAt, or durationMinutes on an in-progress activity; use POST /finish instead',
+                'Cannot set endFatigueCheckIn, endedAt, or durationMinutes on an in-progress activity; use POST /finish instead',
               ),
             );
         }
@@ -460,36 +644,40 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         }
         if (body.startedAt !== undefined) {
           const newStartedAt = new Date(body.startedAt);
-          updates.startedAt = newStartedAt;
-          updates.activityDate = body.activityDate ?? getNzDateString(newStartedAt);
-          updates.timeOfDay =
+          effectiveStartedAt = newStartedAt;
+          effectiveActivityDate = body.activityDate ?? getNzDateString(newStartedAt);
+          effectiveTimeOfDay =
             body.timeOfDay !== undefined ? body.timeOfDay : deriveTimeOfDay(newStartedAt);
+          updates.startedAt = newStartedAt;
+          updates.activityDate = effectiveActivityDate;
+          updates.timeOfDay = effectiveTimeOfDay;
         } else {
           if (body.activityDate !== undefined) {
+            effectiveActivityDate = body.activityDate;
             updates.activityDate = body.activityDate;
           }
           if (body.timeOfDay !== undefined) {
+            effectiveTimeOfDay = body.timeOfDay;
             updates.timeOfDay = body.timeOfDay;
           }
         }
       } else {
         if (body.activityDate !== undefined) {
+          effectiveActivityDate = body.activityDate;
           updates.activityDate = body.activityDate;
         }
         if (body.timeOfDay !== undefined) {
+          effectiveTimeOfDay = body.timeOfDay;
           updates.timeOfDay = body.timeOfDay;
         }
-        if (body.impactLevel !== undefined) {
-          updates.impactLevel = body.impactLevel;
-        }
 
-        const effectiveStartedAt =
+        effectiveStartedAt =
           body.startedAt !== undefined
             ? body.startedAt
               ? new Date(body.startedAt)
               : null
             : existing.startedAt;
-        const effectiveEndedAt =
+        effectiveEndedAt =
           body.endedAt !== undefined
             ? body.endedAt
               ? new Date(body.endedAt)
@@ -539,17 +727,76 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
         }
       }
 
-      if (Object.keys(updates).length === 0) {
-        return reply.status(200).send(serializeActivityLog(existing));
+      const startFallbackTod: TimeOfDay = effectiveStartedAt
+        ? deriveTimeOfDay(effectiveStartedAt)
+        : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
+      const endFallbackTod: TimeOfDay = effectiveEndedAt
+        ? deriveTimeOfDay(effectiveEndedAt)
+        : effectiveStartedAt
+          ? deriveTimeOfDay(effectiveStartedAt)
+          : (effectiveTimeOfDay ?? deriveTimeOfDay(now));
+
+      try {
+        const hydrated = await opts.db.transaction(async (tx) => {
+          let finalStartId = existing.startFatigueEntryId;
+          let finalEndId = existing.endFatigueEntryId;
+
+          if (body.startFatigueCheckIn === null) {
+            finalStartId = null;
+            updates.startFatigueEntryId = null;
+          } else if (body.startFatigueCheckIn !== undefined) {
+            const resolvedStart = await resolveActivityCheckIn(tx, body.startFatigueCheckIn, {
+              entryDate: effectiveActivityDate,
+              timeOfDay: startFallbackTod,
+            });
+            finalStartId = resolvedStart.row.id;
+            updates.startFatigueEntryId = finalStartId;
+          }
+
+          if (body.endFatigueCheckIn !== undefined) {
+            const resolvedEnd = await resolveActivityCheckIn(tx, body.endFatigueCheckIn, {
+              entryDate: effectiveActivityDate,
+              timeOfDay: endFallbackTod,
+            });
+            finalEndId = resolvedEnd.row.id;
+            updates.endFatigueEntryId = finalEndId;
+          }
+
+          if (finalStartId !== null && finalEndId !== null && finalStartId === finalEndId) {
+            throw new SameCheckInConflictError();
+          }
+
+          if (Object.keys(updates).length === 0) {
+            const [unchanged] = await hydrateActivityLogs(tx, [existing]);
+            return unchanged!;
+          }
+
+          const [updated] = await tx
+            .update(activityLogs)
+            .set(updates)
+            .where(eq(activityLogs.id, id))
+            .returning();
+
+          const [hydratedRow] = await hydrateActivityLogs(tx, [updated!]);
+          return hydratedRow!;
+        });
+
+        return reply.status(200).send(hydrated);
+      } catch (err) {
+        if (err instanceof FatigueEntryNotFoundError) {
+          return reply.status(404).send(buildErrorEnvelope('FATIGUE_ENTRY_NOT_FOUND', err.message));
+        }
+        if (err instanceof SameCheckInConflictError) {
+          return reply
+            .status(400)
+            .send(
+              buildErrorEnvelope('VALIDATION_ERROR', err.message, [
+                { path: 'endFatigueCheckIn', message: err.message },
+              ]),
+            );
+        }
+        throw err;
       }
-
-      const [updated] = await opts.db
-        .update(activityLogs)
-        .set(updates)
-        .where(eq(activityLogs.id, id))
-        .returning();
-
-      return reply.status(200).send(serializeActivityLog(updated!));
     },
   );
 
@@ -557,7 +804,8 @@ export const activityLogRoutes: FastifyPluginAsync<ActivityLogRouteOptions> = as
     '/api/v1/activity-logs/:id',
     {
       schema: {
-        summary: 'Delete a completed activity log or discard an in-progress activity',
+        summary:
+          'Delete a completed activity log or discard an in-progress activity (preserves linked check-ins)',
         tags: ['Activities'],
         params: IdParamsSchema,
         response: {

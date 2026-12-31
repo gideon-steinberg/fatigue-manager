@@ -1,6 +1,6 @@
 # Fatigue Manager — UI & User Flows
 
-> **Status:** Architecture Baseline  
+> **Status:** Updated Architecture Baseline (Phase 1.5 Activity Check-In Redesign — see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **Target Browser:** Desktop Google Chrome only (`localhost`, per NFR-4)  
 > **Timezone & Locale:** `Pacific/Auckland` (NZST/NZDT, DST-aware) · `en-NZ` (per NFR-12)  
 > **UX North Star:** Low cognitive load, calm light-mode ergonomics, rapid logging on high-fatigue days.
@@ -17,10 +17,12 @@ When a user is experiencing high fatigue or a crash, dense forms, harsh glare, a
    - Soft, warm off-white surfaces (e.g., `#F7F8FA` canvas, `#FFFFFF` cards, `#E2E7EE` subtle borders) rather than harsh high-glare contrast.
    - Soft charcoal primary text (`#1F2933`) and muted slate secondary text (`#5C6B7A`) for comfortable long-form reading on tired eyes.
    - Optional Dark Mode toggle available in the sidebar and Settings for dim evening environments.
-2. **Calm, Meaningful Semantic Color Coding & Clear Polarity Labels:**
-   - **Fatigue Scale (1–10):** Soft cool slate/sage at low fatigue (`1–3`) → muted amber (`4–6`) → warm terracotta/coral (`7–10`), avoiding neon red alarms.
-   - **Draining Activities:** Warm amber/coral accent badge (`-` / downward capacity cue), with the `1–5` scale labeled **Drain (`1` mild → `5` extreme)**.
-   - **Restorative Activities:** Calm sage/teal accent badge (`+` / recovery cue), with the `1–5` scale labeled **Recovery (`1` light → `5` deep)**.
+2. **Calm, Meaningful Semantic Color Coding & Clear Expected-Outcome Labels:**
+   - **Fatigue Scale (1–10):** Soft cool slate/sage at low fatigue (`1–3`) → muted amber (`4–6`) → warm terracotta/coral (`7–10`), avoiding neon red alarms. This is the **sole numeric rating scale** across the app (used for standalone check-ins as well as optional starting and mandatory ending activity check-ins).
+   - **Activity Expected Outcomes (`kind`):** Framed clearly as **expected outcome** (not measured impact), helping surface discrepancies against actual fatigue shifts:
+     - **Draining:** Warm amber/coral accent badge (`-` / expected drain cue)
+     - **Restorative:** Calm sage/teal accent badge (`+` / expected recovery cue)
+     - **Neutral:** Soft neutral slate accent badge (`~` / expected neutral cue)
    - **Daily Context (Non-Activity Factors):** Soft neutral lavender/slate pill badge (tag/note cue, no numeric rating or polarity) so day-level factors like `Illness` or `High stress` stand apart cleanly from activities.
    - **Upcoming Events:** Soft indigo/slate accent badge (calendar cue).
    - **Crash / PEM Flare:** Subtle distinct marker (e.g., warm rose outline + crisp pill label) without flashing alerts.
@@ -47,12 +49,12 @@ A clean, persistent left sidebar (desktop) with **5 MVP top-level views** (plus 
 
 | Route | View Name | Phase | Primary Purpose |
 |---|---|---|---|
-| `/` | **Log** *(Default)* | **MVP (Phase 1)** | Distraction-free logging-only landing screen: 2-click fatigue check-in (with 1-click Undo toast and collapsed retroactive date option), quick draining/restorative activity logging (segmented `Log Completed` \| `Start Now` modes), the calm **In-Progress Activity** card when one is running, and a compact **collapsed-by-default** `"Add daily note / factor ▾"` quick-add strip (with a `"Copy from yesterday"` shortcut when applicable). Contains **no** log feed, upcoming events, or conversion banners to minimize cognitive load. |
-| `/today` | **Today** | **MVP (Phase 1–2)** | Review-only daily workspace: today's day-level **Daily Context** pills/notes (with inline add/edit/delete), today's completed log feed (with edit/delete), single-day upcoming events preview (next 7 days), and gentle post-event conversion cards for strictly past events (`event_date < today`). |
-| `/timeline` | **Timeline** | **MVP (Phase 3)** | Unified chronological view (Day / 7-Day Week switcher) combining day-level **Daily Context** pills/notes at the top of each day with fatigue check-ins, completed draining & restorative activities, manual crash flags, and upcoming events. |
-| `/library` | **Activities & Events** | **MVP (Phase 1–2)** | Three tabs: (1) **Activity Library** (manage reusable draining & restorative templates), (2) **Daily Factors** (manage reusable non-activity factor labels such as Illness or High stress, with soft-archiving), and (3) **Upcoming Events** (add/edit strictly single-day future events and convert past events). |
-| `/settings` | **Settings & Data** | **MVP (Phase 3)** | Configure theme (`light` / `dark`); view fixed NZ timezone/locale info (`Pacific/Auckland`, `en-NZ`); one-click **one-way Export JSON / CSV** (including `daily_context_entries`, clearly noting JSON import is out of scope and `docs/database-backup.md` / `pg_dump` is the sole restore path); quick reference for Antigravity read-only SQL analysis. *(Phase 4 adds finalized analytical threshold controls here.)* |
-| `/patterns` | **Patterns** | **Post-MVP (Phase 4 — Deferred)** | Deferred until the final phase so trend charts (with day-level context factor annotations), crash rules, and lag matrices (with confounder filtering such as excluding illness days) are designed against real collected personal data. |
+| `/` | **Log** *(Default)* | **MVP (Phase 1 / 1.5)** | Distraction-free logging-only landing screen: 2-click fatigue check-in (with 1-click Undo toast and collapsed retroactive date option), quick activity logging (segmented `Log Completed` \| `Start Now` modes, expected outcome `Draining` \| `Restorative` \| `Neutral`, optional starting fatigue check-in + mandatory ending fatigue check-in — each supporting inline `1–10` creation or attaching an existing check-in), the calm **In-Progress Activity** card when one is running, and a compact **collapsed-by-default** `"Add daily note / factor ▾"` quick-add strip (with a `"Copy from yesterday"` shortcut when applicable). Contains **no** log feed, upcoming events, migration notices, or conversion banners to minimize cognitive load. |
+| `/today` | **Today** | **MVP (Phase 1–2)** | Review-only daily workspace: today's day-level **Daily Context** pills/notes (with inline add/edit/delete), today's chronological log feed (showing both activity cards with start→end fatigue summaries AND check-ins with subtle linked-activity tags, with edit/delete), single-day upcoming events preview (next 7 days), and gentle post-event conversion cards for strictly past events (`event_date < today`). |
+| `/timeline` | **Timeline** | **MVP (Phase 3)** | Unified chronological view (Day / 7-Day Week switcher) combining day-level **Daily Context** pills/notes at the top of each day with fatigue check-ins (carrying subtle linked-activity tags), completed activities (showing expected outcome + start→end fatigue summary), manual crash flags, and upcoming events. |
+| `/library` | **Activities & Events** | **MVP (Phase 1–2)** | Three tabs: (1) **Activity Library** (manage reusable templates with expected outcome `Draining` \| `Restorative` \| `Neutral`, optional category & default duration — no `1–5` impact), (2) **Daily Factors** (manage reusable non-activity factor labels such as Illness or High stress, with soft-archiving), and (3) **Upcoming Events** (add/edit strictly single-day future events and convert past events). |
+| `/settings` | **Settings & Data** | **MVP (Phase 3)** | Configure theme (`light` / `dark`); view fixed NZ timezone/locale info (`Pacific/Auckland`, `en-NZ`); one-click **one-way Export JSON / CSV** (including `daily_context_entries` and linked activity check-in fields, clearly noting JSON import is out of scope and `docs/database-backup.md` / `pg_dump` is the sole restore path); quick reference for Antigravity read-only SQL analysis. *(Phase 4 adds finalized analytical threshold controls here.)* |
+| `/patterns` | **Patterns** | **Post-MVP (Phase 4 — Deferred)** | Deferred until the final phase so trend charts (with day-level context factor annotations), expectation-vs-reality comparisons, crash rules, and lag matrices (with confounder filtering such as excluding illness days) are designed against real collected personal data. |
 
 ---
 
@@ -66,19 +68,26 @@ A clean, persistent left sidebar (desktop) with **5 MVP top-level views** (plus 
 |  * Log (•)    |  [ In-Progress Card — only shown when an activity is     |
 |    Today      |    currently running; calm timestamp, no ticking clock ] |
 |    Timeline   |  In progress: - Grocery shopping · Started 14:20         |
-|    Activities |  [ Finish Activity ]   [ Discard ]                       |
-|    Settings   |                                                          |
+|    Activities |               Start fatigue: 4                           |
+|    Settings   |  [ Finish Activity ]   [ Discard ]                       |
+|               |                                                          |
 |               |  +------------------------+  +-------------------------+ |
 |               |  | QUICK FATIGUE CHECK-IN |  | ACTIVITY                | |
 |               |  | [1][2][3][4][5]        |  | [ Log Completed | Start ] |
-|               |  | [6][7][8][9][10]       |  | [ Draining | Restorative] |
-|               |  |                        |  | Search or pick template | |
-|               |  | [ ] Crash / PEM flare  |  |  • Grocery shopping (3) | |
-|               |  | Date: Today · Aftn (▾) |  |  • Physio session (—)   | |
-|               |  | Note (optional)...     |  |  + One-off activity...  | |
+|               |  | [6][7][8][9][10]       |  | Expected:               | |
+|               |  |                        |  | [Drain | Restore | Neut]| |
+|               |  | [ ] Crash / PEM flare  |  | Search or pick template | |
+|               |  | Date: Today · Aftn (▾) |  |  • Grocery shopping     | |
+|               |  | Note (optional)...     |  |  • Light reading (~)    | |
+|               |  |                        |  |  + One-off activity...  | |
 |               |  |                        |  |                         | |
-|               |  |                        |  | Drain (1-5): [1][2][3]  | |
-|               |  |                        |  |              [4][5]     | |
+|               |  |                        |  | Start check-in (opt) ▾  | |
+|               |  |                        |  |  [New 1-10 | Existing]  | |
+|               |  |                        |  | End check-in (required) | |
+|               |  |                        |  |  [New 1-10 | Existing]  | |
+|               |  |                        |  |  [1][2][3][4][5]        | |
+|               |  |                        |  |  [6][7][8][9][10]       | |
+|               |  |                        |  |  [ ] Crash / PEM flare  | |
 |               |  |                        |  | Date: Today (+ times ▾) | |
 |               |  |         [ Save Entry ] |  |        [ Log Activity ] | |
 |               |  +------------------------+  +-------------------------+ |
@@ -87,10 +96,10 @@ A clean, persistent left sidebar (desktop) with **5 MVP top-level views** (plus 
 |               |  (Collapsed by default; expands inline to pick a reusable|
 |               |   factor or one-off title + optional note, retroactive   |
 |               |   date, or click "Copy from yesterday: Illness")         |
-|  [Light/Dark] |       [ Calm toast: "Fatigue 6 saved · Undo" ]           |
+|  [Light/Dark] |       [ Calm toast: "Activity logged · Undo" ]           |
 +--------------------------------------------------------------------------+
 ```
-*(No log feed, no upcoming events, and no post-event banners appear on `/`. Switching the activity card to **Start** hides the Drain/Recovery rating and shows `[ Start Activity ]`. Daily Context stays tucked into a single collapsed disclosure row until clicked so `/` remains visually quiet.)*
+*(No log feed, no upcoming events, no migration notices, and no post-event banners appear on `/`. Switching the activity card to **Start** hides the Ending check-in selector and leaves only the optional Starting check-in [New 1–10 | Existing] + `[ Start Activity ]`. Daily Context stays tucked into a single collapsed disclosure row until clicked so `/` remains visually quiet.)*
 
 ### 3.2 Today View (`/today`) — Review-Only Daily Overview
 ```text
@@ -99,17 +108,23 @@ A clean, persistent left sidebar (desktop) with **5 MVP top-level views** (plus 
 |               |                                                          |
 |    Log        |  [ Gentle Banner - only shown if past events pending ]   |
 |  * Today      |  "Dentist Appointment (29 Dec) passed. Log as activity?" |
-|    Timeline   |  [ Log Actual Impact ]   [ Dismiss ]                     |
+|    Timeline   |  [ Log Activity ]   [ Dismiss ]                          |
 |    Activities |                                                          |
 |    Settings   |  DAILY CONTEXT:  [Illness: head cold ×]  [High stress ×] |
 |               |                  [ + Add ]  [ Copy from yesterday ]      |
 |               |                                                          |
 |               |  +-----------------------------------------------------+ |
 |               |  | TODAY'S LOG               | COMING UP (NEXT 7 DAYS) | |
-|               |  | 09:15  Fatigue 4 (Morn)   | 01 Jan  Family lunch (4)| |
-|               |  | 11:00  - Errands (3, 45m) | 03 Jan  Team offsite (—)| |
-|               |  | 13:30  + Quiet rest (3)   |                         | |
-|               |  | 15:40  Fatigue 6 (Aftn)   |                         | |
+|               |  | 09:15 Fatigue 4 (Morn)    | 01 Jan Family lunch (-) | |
+|               |  |       [Start · Errands]   | 03 Jan Team offsite (~) | |
+|               |  | 11:00 - Errands (45m)     |                         | |
+|               |  |       Fatigue 4 -> 6 (+2) |                         | |
+|               |  | 11:45 Fatigue 6 (Morn)    |                         | |
+|               |  |       [End · Errands]     |                         | |
+|               |  | 13:30 + Quiet rest (30m)  |                         | |
+|               |  |       End fatigue: 4      |                         | |
+|               |  | 14:00 Fatigue 4 (Aftn)    |                         | |
+|               |  |       [End · Quiet rest]  |                         | |
 |               |  | (Edit / Delete inline)    |          [ + Add Event ]| |
 |  [Light/Dark] |  +-----------------------------------------------------+ |
 +--------------------------------------------------------------------------+
@@ -161,37 +176,40 @@ flowchart LR
 ### 4.2 Upcoming Event → Logged Activity Conversion Flow (Strictly Single-Day)
 ```mermaid
 flowchart TD
-    Add["User adds Single-Day Event\n(title, single event_date, kind, optional expected impact 1-5)"] --> Wait["Visible on Today (/today) & Timeline\nwhile event_date >= today"]
+    Add["User adds Single-Day Event\n(title, single event_date, expected outcome kind)"] --> Wait["Visible on Today (/today) & Timeline\nwhile event_date >= today"]
     Wait --> Pass["Event calendar date strictly passes\n(event_date < today, status still 'upcoming')"]
     Pass --> Prompt["Gentle conversion card appears\non Today (/today) & Events views"]
     Prompt --> Choice{"User action"}
-    Choice -->|"Log as Activity"| Modal["Prefilled form:\nConfirm kind, set actual impact (1-5), duration, notes"]
-    Modal --> Commit["POST /events/:id/convert\nCreates completed activity_log + marks event 'converted'"]
+    Choice -->|"Log as Activity"| Modal["Prefilled form:\nConfirm expected outcome kind,\noptional start check-in + mandatory end check-in (new or existing),\nduration & notes"]
+    Modal --> Commit["POST /events/:id/convert\nCreates check-in(s) + completed activity_log + marks event 'converted'"]
     Commit --> Patterns["Feeds into Today, Timeline &\n(Phase 4) Analytics"]
     Choice -->|"Happened, don't log"| DoneNoLog["Mark 'completed_without_log'"]
     Choice -->|"Cancelled"| Cancel["Mark 'cancelled'"]
 ```
 
-### 4.3 Logging an Activity (Instant vs. Start & Finish Later)
-1. On the default **Log** view (`/`), the user selects **Log Completed** or **Start** mode and **Draining** or **Restorative** polarity (defaults to Draining, one click switches to Restorative; impact labels adapt to **Drain 1–5** vs. **Recovery 1–5**).
-2. The user either clicks a frequent/filtered chip from the **Activity Library** (instantly prefilling `kind`, plus `category`, `impact_level`, and `duration_minutes` when defined on the template) OR types a new custom name for a one-off entry.
-3. **Path A — Instant Completed Log:** The user selects (or adjusts) the required `1–5` Drain/Recovery rating, optionally expands the collapsed `Date: Today` / category / duration / times / note controls (supporting retroactive logging), and clicks **Log Activity** (receiving a calm toast with 1-click **Undo**).
-4. **Path B — Start Now, Finish Later:** The user switches to **Start** mode and clicks **Start Activity** (no impact rating required yet). If another activity is already in progress, a calm prompt asks the user to **Finish** or **Discard** the current activity before starting the new one. Otherwise, the activity is saved immediately as `in_progress` with an accurate `started_at` timestamp (and optional `category` snapshot) and appears in the calm **In-Progress** card at the top of `/` showing only `"Started HH:mm"` (or `"Started dd MMM, HH:mm"` if from an earlier day — never a ticking clock).
-5. When ready to finish (whether right away or later after returning home), the user clicks **Finish Activity**, reviews or edits `started_at` and `ended_at` (which defaults to now and auto-calculates duration in minutes, with manual duration override also supported), selects the actual `1–5` Drain/Recovery rating (prefilled from the template's `default_impact` if set), optionally sets/adjusts `category` or adds notes, and saves. If an in-progress activity has been open unusually long (e.g., `> 6` hours or started on an earlier day), the Finish modal surfaces a calm cue (`"Started earlier — double-check end time"`) plus a 1-click `"Use typical duration"` shortcut when linked to a template with `default_duration_minutes` (setting `ended_at = started_at + default_duration_minutes`). If started by mistake or forgotten, clicking **Discard** removes the in-progress entry cleanly.
-6. *(Optional convenience)* When typing a one-off activity, a subtle checkbox `"Also save to Activity Library"` lets the library grow organically without extra navigation. When adding templates directly in the Activity Library, `default_impact` is optional so unfamiliar activities can be saved without guessing their impact upfront.
+### 4.3 Logging an Activity (Instant vs. Start & Finish Later, Linked Check-Ins)
+1. On the default **Log** view (`/`), the user selects **Log Completed** or **Start** mode and expected outcome **Draining**, **Restorative**, or **Neutral** (defaults to Draining; one click switches expected outcome).
+2. The user either clicks a frequent/filtered chip from the **Activity Library** (instantly prefilling expected outcome `kind`, plus `category` and `duration_minutes` when defined on the template) OR types a new custom name for a one-off entry.
+3. **Reusable Fatigue Check-In Selector (used for Start [optional] and End [mandatory]):**
+   - Supports **Create New** (quick `1–10` tap picker + optional Crash/PEM flare toggle + optional short note) **or** **Use Existing** (lists check-ins on the selected `activity_date`, ordered most recent first — e.g., to attach a recent standalone check-in or the previous back-to-back activity's ending check-in without double-logging).
+   - Starting check-in is collapsed/optional by default so back-to-back activities never require double check-ins.
+4. **Path A — Instant Completed Log:** The user optionally records or attaches a starting fatigue check-in, records or attaches the **mandatory** ending fatigue check-in (`1–10`), optionally expands the collapsed `Date: Today` / category / duration / times / note controls (supporting retroactive logging), and clicks **Log Activity** (receiving a calm toast with 1-click **Undo**, which deletes the activity and any brand-new check-in(s) created by that save while keeping any pre-existing attached check-in untouched).
+5. **Path B — Start Now, Finish Later:** The user switches to **Start** mode, optionally records or attaches a starting fatigue check-in, and clicks **Start Activity** (no ending check-in yet). If another activity is already in progress, a calm prompt asks the user to **Finish** or **Discard** the current activity before starting the new one. Otherwise, the activity is saved immediately as `in_progress` with an accurate `started_at` timestamp (and optional `category` snapshot + optional `start_fatigue_entry_id`) and appears in the calm **In-Progress** card at the top of `/` showing only `"Started HH:mm"` (or `"Started dd MMM, HH:mm"` if from an earlier day, plus `"Start fatigue: N"` if recorded — never a ticking clock).
+6. When ready to finish (whether right away or later after returning home), the user clicks **Finish Activity**, reviews or edits `started_at` and `ended_at` (which defaults to now and auto-calculates duration in minutes, with manual duration override also supported), optionally adds/changes/clears the starting fatigue check-in, records or attaches the **mandatory ending fatigue check-in** (`1–10`), optionally sets/adjusts `category` or adds notes, and saves. If an in-progress activity has been open unusually long (e.g., `> 6` hours or started on an earlier day), the Finish modal surfaces a calm cue (`"Started earlier — double-check end time"`) plus a 1-click `"Use typical duration"` shortcut when linked to a template with `default_duration_minutes` (setting `ended_at = started_at + default_duration_minutes`). If started by mistake or forgotten, clicking **Discard** removes the in-progress activity cleanly while **keeping** any starting fatigue check-in intact as a standalone check-in.
+7. *(Optional convenience)* When typing a one-off activity, a subtle checkbox `"Also save to Activity Library"` lets the library grow organically without extra navigation.
 
 ### 4.4 Start Now → Finish Later Activity Flow
 ```mermaid
 flowchart TD
-    Pick["Select library template or\nenter ad-hoc activity + polarity"] --> Check{"Another activity\nalready in progress?"}
+    Pick["Select library template or\nenter ad-hoc activity + expected outcome\n(+ optional start check-in: new or existing)"] --> Check{"Another activity\nalready in progress?"}
     Check -->|"Yes"| Resolve["Prompt user:\nFinish or Discard current activity first"]
-    Check -->|"No"| Start["POST /activity-logs/start\nSaves status='in_progress' + exact started_at\n(no impact_level required yet)"]
+    Check -->|"No"| Start["POST /activity-logs/start\nSaves status='in_progress' + exact started_at\n(+ optional start_fatigue_entry_id)"]
     Start --> Active["Calm card on Log (/):\n'Started 14:20' (no ticking timer)\nPersists across browser reloads"]
     Active --> Action{"Later user action"}
-    Action -->|"Finish Activity"| FinishForm["Finish form:\nended_at defaults to now (editable),\nstarted_at editable, duration auto-calculated,\nuser sets actual impact (1-5) + notes"]
-    FinishForm --> Complete["POST /activity-logs/:id/finish\nMarks status='completed'"]
-    Complete --> Analytics["Now appears in Today, Timeline &\nDay 0..+3 Lag Analysis"]
-    Action -->|"Discard"| Delete["DELETE /activity-logs/:id\nRemoved cleanly; excluded from logs & analytics"]
+    Action -->|"Finish Activity"| FinishForm["Finish form:\nended_at defaults to now (editable),\nstarted_at editable, duration auto-calculated,\noptional start check-in edit,\nmandatory end check-in (new 1-10 or existing) + notes"]
+    FinishForm --> Complete["POST /activity-logs/:id/finish\nLinks end_fatigue_entry_id & marks status='completed'"]
+    Complete --> Analytics["Now appears in Today, Timeline &\n(Phase 4) Analytics"]
+    Action -->|"Discard"| Delete["DELETE /activity-logs/:id\nRemoves activity cleanly;\nkeeps any start check-in as standalone"]
 ```
 
 ### 4.5 Logging Daily Context (Non-Activity Factors & Copy from Yesterday)

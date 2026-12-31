@@ -6,6 +6,8 @@ import type {
   DailyContextEntry,
   DailyFactorTemplate,
   FatigueEntry,
+  LinkedActivityRef,
+  LinkedFatigueSummary,
   TimeOfDay,
 } from '@fatigue/shared';
 import type {
@@ -16,7 +18,7 @@ import type {
   FatigueEntryRow,
 } from './schema.js';
 
-export function serializeFatigueEntry(row: FatigueEntryRow): FatigueEntry {
+export function serializeLinkedFatigueSummary(row: FatigueEntryRow): LinkedFatigueSummary {
   return {
     id: row.id,
     entryDate: row.entryDate,
@@ -25,6 +27,22 @@ export function serializeFatigueEntry(row: FatigueEntryRow): FatigueEntry {
     fatigueLevel: row.fatigueLevel,
     isCrashFlare: row.isCrashFlare,
     notes: row.notes,
+  };
+}
+
+export function serializeFatigueEntry(
+  row: FatigueEntryRow,
+  linkedActivities: LinkedActivityRef[] = [],
+): FatigueEntry {
+  return {
+    id: row.id,
+    entryDate: row.entryDate,
+    recordedAt: row.recordedAt.toISOString(),
+    timeOfDay: row.timeOfDay as TimeOfDay,
+    fatigueLevel: row.fatigueLevel,
+    isCrashFlare: row.isCrashFlare,
+    notes: row.notes,
+    linkedActivities,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -35,7 +53,6 @@ export function serializeActivityTemplate(row: ActivityTemplateRow): ActivityTem
     id: row.id,
     name: row.name,
     kind: row.kind as ActivityKind,
-    defaultImpact: row.defaultImpact,
     category: row.category,
     defaultDurationMinutes: row.defaultDurationMinutes,
     notes: row.notes,
@@ -45,7 +62,15 @@ export function serializeActivityTemplate(row: ActivityTemplateRow): ActivityTem
   };
 }
 
-export function serializeActivityLog(row: ActivityLogRow): ActivityLog {
+export interface LinkedFatigueRows {
+  start?: FatigueEntryRow | null;
+  end?: FatigueEntryRow | null;
+}
+
+export function serializeActivityLog(
+  row: ActivityLogRow,
+  linked: LinkedFatigueRows = {},
+): ActivityLog {
   return {
     id: row.id,
     status: row.status as ActivityLogStatus,
@@ -57,7 +82,10 @@ export function serializeActivityLog(row: ActivityLogRow): ActivityLog {
     activityName: row.activityName,
     kind: row.kind as ActivityKind,
     category: row.category,
-    impactLevel: row.impactLevel,
+    startFatigueEntryId: row.startFatigueEntryId,
+    endFatigueEntryId: row.endFatigueEntryId,
+    startFatigueEntry: linked.start ? serializeLinkedFatigueSummary(linked.start) : null,
+    endFatigueEntry: linked.end ? serializeLinkedFatigueSummary(linked.end) : null,
     durationMinutes: row.durationMinutes,
     notes: row.notes,
     sourceEventId: row.sourceEventId,

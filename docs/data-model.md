@@ -1,6 +1,6 @@
 # Fatigue Manager — Data Model & PostgreSQL Schema
 
-> **Status:** Architecture Baseline  
+> **Status:** Updated Architecture Baseline (Phase 1.5 Activity Check-In Redesign — see [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md))  
 > **Database:** PostgreSQL 18 (managed via Drizzle ORM + SQL migrations)
 
 ---
@@ -15,15 +15,16 @@
    - PostgreSQL is configured with `ALTER DATABASE <db> SET timezone TO 'Pacific/Auckland'` (in addition to container `TZ=Pacific/Auckland` and `PGTZ=Pacific/Auckland`) so every client session—including `node-postgres`—evaluates `CURRENT_DATE` and `AT TIME ZONE 'Pacific/Auckland'` in New Zealand local time year-round.
    - In Drizzle ORM, all `DATE` columns MUST remain string-typed (`mode: 'string'`, returning `YYYY-MM-DD`) so `node-postgres` never coerces calendar dates into JavaScript `Date` objects.
    - **Automatic `updated_at` Maintenance:** A shared PostgreSQL `BEFORE UPDATE` trigger (`set_updated_at()`) is attached to every table with an `updated_at` column so modification timestamps stay accurate across every update path without relying on manual ORM assignments.
-2. **Snapshot Preservation & In-Progress Lifecycle on Logs and Daily Context:**
-   - `activity_logs` stores `activity_name`, `kind`, and optional `category` directly *in addition to* an optional `activity_template_id` foreign key (`ON DELETE SET NULL`). Likewise, `daily_context_entries` stores `label` directly *in addition to* an optional `factor_template_id` foreign key (`ON DELETE SET NULL`).
+2. **Snapshot Preservation, Linked Fatigue Check-Ins & In-Progress Lifecycle on Logs and Daily Context:**
+   - `activity_logs` stores `activity_name`, `kind` (expected outcome: `draining` | `restorative` | `neutral`), and optional `category` directly *in addition to* an optional `activity_template_id` foreign key (`ON DELETE SET NULL`). Likewise, `daily_context_entries` stores `label` directly *in addition to* an optional `factor_template_id` foreign key (`ON DELETE SET NULL`).
    - This supports one-off ad-hoc entries cleanly (`*_template_id IS NULL`), guarantees that editing or archiving a reusable template never mutates historical facts, and preserves activity `category` data early for category-level pattern discovery (e.g., Cognitive vs. Physical drains) in Phase 4 and ad-hoc SQL queries.
-   - `activity_logs.status` (`in_progress` | `completed`) supports starting an activity with an exact `started_at` timestamp (before `impact_level` or `ended_at` is known) and finishing it later. A partial unique index guarantees at most **one** `in_progress` activity at a time, and SQL timeline/analytical views filter strictly to `status = 'completed'`.
-3. **Strictly Single-Day Events & Daily Context + Expected vs. Actual Separation:**
+   - Per [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md), the `1–5` impact scale is removed everywhere. Instead, `activity_logs` links directly to first-class `fatigue_entries` rows via `start_fatigue_entry_id` (optional, `ON DELETE SET NULL`) and `end_fatigue_entry_id` (mandatory for all newly completed activities, `ON DELETE RESTRICT`). A single `fatigue_entries` row may be shared across back-to-back activities (e.g., Activity 1's ending check-in attached as Activity 2's starting check-in), while a single activity cannot point both start and end to the same check-in row.
+   - `activity_logs.status` (`in_progress` | `completed`) supports starting an activity with an exact `started_at` timestamp (and optional starting fatigue check-in) and finishing it later by recording or attaching the mandatory ending fatigue check-in. A partial unique index guarantees at most **one** `in_progress` activity at a time, and SQL timeline/analytical views filter strictly to `status = 'completed'`.
+3. **Strictly Single-Day Events & Daily Context + Expected Outcome vs. Observed Fatigue:**
    - Per FR-4 and FR-8, both `upcoming_events` (`event_date`) and `daily_context_entries` (`entry_date`) are strictly **single-day** (no `end_date`). Multi-day conditions (such as a multi-day illness) are represented as separate single-day rows—assisted by an idempotent "Copy from yesterday" endpoint for daily context.
    - `daily_context_entries` intentionally stores no severity/intensity rating or polarity (only `label` and optional `notes`).
-   - `upcoming_events` captures `kind` (`draining` | `restorative`, defaulting to `draining`) and optionally `expected_impact` before the event happens (nullable when anticipated demand is unknown).
-   - Converting an event creates a single `activity_logs` row with the required **actual** `impact_level` (`1–5`), linked via `source_event_id` (enforced unique so one event cannot accidentally be converted twice).
+   - `upcoming_events` captures expected outcome `kind` (`draining` | `restorative` | `neutral`, defaulting to `draining`) without any `1–5` `expected_impact` field.
+   - Converting an event creates a single completed `activity_logs` row with an optional starting fatigue check-in and mandatory ending fatigue check-in (`end_fatigue_entry_id`), linked via `source_event_id` (enforced unique so one event cannot accidentally be converted twice).
 4. **Shared SQL Views (MVP Timeline + Post-MVP Analytics):**
    - `v_unified_timeline` is built in MVP (Phase 3) to power chronological inspection and Antigravity exploration.
    - Analytical views (rolling baselines, crash flags, and Day 0..+3 lag windows) are **deferred to Phase 4 (Post-MVP)** so exact statistical formulas can be finalized after real-world data is collected; both the Fastify API and Google Antigravity's read-only SQL queries will then share those views.
@@ -56,8 +57,7 @@ erDiagram
     activity_templates {
         uuid id PK
         text name "Unique per kind among active templates"
-        text kind "draining | restorative"
-        smallint default_impact "Optional: 1 (mild) to 5 (extreme)"
+        text kind "draining | restorative | neutral (expected outcome)"
         text category "Optional grouping"
         integer default_duration_minutes "Optional"
         text notes "Optional"
@@ -71,8 +71,7 @@ erDiagram
         text title
         date event_date "Strictly single NZ calendar date"
         time start_time "Optional NZ local time"
-        text kind "draining | restorative (default draining)"
-        smallint expected_impact "Optional: 1 (mild) to 5 (extreme)"
+        text kind "draining | restorative | neutral (expected outcome, default draining)"
         uuid activity_template_id FK "Nullable"
         text status "upcoming | converted | completed_without_log | cancelled"
         text notes "Optional"
@@ -89,9 +88,10 @@ erDiagram
         text time_of_day "Optional: morning | afternoon | evening | night"
         uuid activity_template_id FK "Nullable (NULL for ad-hoc)"
         text activity_name "Snapshot or ad-hoc title"
-        text kind "draining | restorative"
+        text kind "draining | restorative | neutral (expected outcome)"
         text category "Optional snapshot or ad-hoc grouping"
-        smallint impact_level "1-5 when completed; NULL when in_progress"
+        uuid start_fatigue_entry_id FK "Optional link to fatigue_entries (ON DELETE SET NULL)"
+        uuid end_fatigue_entry_id FK "Mandatory on new completed logs (ON DELETE RESTRICT); NULL when in_progress"
         integer duration_minutes "Optional (>0); auto-computed on finish"
         text notes "Optional"
         uuid source_event_id FK "Nullable, unique when set"
@@ -122,6 +122,8 @@ erDiagram
     activity_templates ||--o{ activity_logs : "prefills / groups"
     activity_templates ||--o{ upcoming_events : "optional template"
     upcoming_events |o--o| activity_logs : "converts into"
+    fatigue_entries |o--o{ activity_logs : "optional start check-in"
+    fatigue_entries ||--o{ activity_logs : "mandatory end check-in"
     daily_factor_templates ||--o{ daily_context_entries : "prefills / groups"
 ```
 
@@ -170,14 +172,13 @@ Stores individual fatigue check-ins (multiple entries per day supported).
 ---
 
 ### 3.3 `activity_templates` (Reusable Activity Library)
-Stores known capacity-draining and restorative activities for fast, consistent logging.
+Stores known activities with their expected outcome (`draining` | `restorative` | `neutral`) for fast, consistent logging.
 
 | Column | Type | Constraints / Default | Notes |
 |---|---|---|---|
 | `id` | `UUID` | `PRIMARY KEY DEFAULT gen_random_uuid()` | Stable identifier. |
-| `name` | `TEXT` | `NOT NULL CHECK (length(trim(name)) > 0)` | Activity display name (e.g., "Grocery shopping", "30-min rest"). |
-| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative'))` | Distinguishes energy drain vs. recovery activity. |
-| `default_impact` | `SMALLINT` | `NULL CHECK (default_impact IS NULL OR default_impact BETWEEN 1 AND 5)` | Optional default impact level (`1` = mild, `5` = very high); nullable when an activity's impact is not yet known. |
+| `name` | `TEXT` | `NOT NULL CHECK (length(trim(name)) > 0)` | Activity display name (e.g., "Grocery shopping", "30-min rest", "Light reading"). |
+| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative', 'neutral'))` | Expected outcome rather than measured result ([ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md)). |
 | `category` | `TEXT` | `NULL` | Optional label (e.g., `Physical`, `Cognitive`, `Social`, `Errands`, `Rest`). |
 | `default_duration_minutes` | `INTEGER` | `NULL CHECK (default_duration_minutes > 0)` | Optional typical duration. |
 | `notes` | `TEXT` | `NULL` | Optional template notes. |
@@ -192,7 +193,7 @@ Stores known capacity-draining and restorative activities for fast, consistent l
 ---
 
 ### 3.4 `upcoming_events`
-Stores strictly **single-day** future events with optional expected demand and supports post-event conversion into activity logs. Any event crossing a sleep boundary (multiple calendar days) is represented as separate single-day rows.
+Stores strictly **single-day** future events with expected outcome (`kind`) and supports post-event conversion into activity logs. Any event crossing a sleep boundary (multiple calendar days) is represented as separate single-day rows.
 
 | Column | Type | Constraints / Default | Notes |
 |---|---|---|---|
@@ -200,8 +201,7 @@ Stores strictly **single-day** future events with optional expected demand and s
 | `title` | `TEXT` | `NOT NULL CHECK (length(trim(title)) > 0)` | Event title (e.g., "Dentist appointment", "Family dinner"). |
 | `event_date` | `DATE` | `NOT NULL` | Strictly single New Zealand (`Pacific/Auckland`) calendar date. |
 | `start_time` | `TIME` | `NULL` | Optional New Zealand (`Pacific/Auckland`) local start time. |
-| `kind` | `TEXT` | `NOT NULL DEFAULT 'draining' CHECK (kind IN ('draining', 'restorative'))` | Activity polarity (defaults to `draining`; prefilled from linked template when set). |
-| `expected_impact` | `SMALLINT` | `NULL CHECK (expected_impact IS NULL OR expected_impact BETWEEN 1 AND 5)` | Optional anticipated drain/recovery level (`1–5`); nullable when expected demand is unknown. |
+| `kind` | `TEXT` | `NOT NULL DEFAULT 'draining' CHECK (kind IN ('draining', 'restorative', 'neutral'))` | Expected outcome (defaults to `draining`; prefilled from linked template when set). |
 | `activity_template_id` | `UUID` | `NULL REFERENCES activity_templates(id) ON DELETE SET NULL` | Optional link to a reusable template. |
 | `status` | `TEXT` | `NOT NULL DEFAULT 'upcoming' CHECK (IN ('upcoming','converted','completed_without_log','cancelled'))` | Lifecycle status. |
 | `notes` | `TEXT` | `NULL` | Optional preparation or pacing notes. |
@@ -214,7 +214,7 @@ Stores strictly **single-day** future events with optional expected demand and s
 ---
 
 ### 3.5 `activity_logs`
-Stores actual draining and restorative activities performed on a given day, including at most one currently `in_progress` activity started now to be finished later.
+Stores actual activities performed on a given day (tagged with expected outcome `kind` and linked to optional starting and mandatory ending `fatigue_entries`), including at most one currently `in_progress` activity started now to be finished later.
 
 | Column | Type | Constraints / Default | Notes |
 |---|---|---|---|
@@ -224,25 +224,31 @@ Stores actual draining and restorative activities performed on a given day, incl
 | `started_at` | `TIMESTAMPTZ` | `NULL` | Exact start timestamp (required when `status = 'in_progress'`; optional for fast date-only completed logging; editable on finish). |
 | `ended_at` | `TIMESTAMPTZ` | `NULL` | Exact finish timestamp (`NULL` while `in_progress`; defaults to `now()` on finish and editable; must satisfy `ended_at >= started_at`). |
 | `time_of_day` | `TEXT` | `NULL CHECK (time_of_day IS NULL OR time_of_day IN ('morning','afternoon','evening','night'))` | Optional time-of-day bucket (auto-derived from `started_at` in `Pacific/Auckland` when available, overridable). |
-| `activity_template_id` | `UUID` | `NULL REFERENCES activity_templates(id) ON DELETE SET NULL` | Null for one-off ad-hoc entries (and cleared to `NULL` if the user overrides `kind` away from the template's polarity, preventing cross-polarity template grouping). |
+| `activity_template_id` | `UUID` | `NULL REFERENCES activity_templates(id) ON DELETE SET NULL` | Null for one-off ad-hoc entries (and cleared to `NULL` if the user overrides `kind` away from the template's expected outcome). |
 | `activity_name` | `TEXT` | `NOT NULL CHECK (length(trim(activity_name)) > 0)` | Copied from template or typed ad-hoc. |
-| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative'))` | `draining` or `restorative`. |
+| `kind` | `TEXT` | `NOT NULL CHECK (kind IN ('draining', 'restorative', 'neutral'))` | Expected outcome (`draining`, `restorative`, or `neutral`) — used to surface discrepancies against observed fatigue shifts. |
 | `category` | `TEXT` | `NULL` | Optional grouping snapshot (e.g., `Physical`, `Cognitive`, `Social`, `Errands`, `Rest`); prefilled from `activity_templates.category` when set, editable or entered on ad-hoc entries. |
-| `impact_level` | `SMALLINT` | `NULL` | Required actual impact (`1–5`) when `status = 'completed'`; `NULL` while `status = 'in_progress'` (assessed upon finishing). |
+| `start_fatigue_entry_id` | `UUID` | `NULL REFERENCES fatigue_entries(id) ON DELETE SET NULL` | Optional starting fatigue check-in (omittable to avoid back-to-back double check-ins; may be created inline or attached to an existing check-in, including a prior activity's ending check-in). Deleting the referenced check-in cleanly unlinks it. |
+| `end_fatigue_entry_id` | `UUID` | `NULL REFERENCES fatigue_entries(id) ON DELETE RESTRICT` | Mandatory ending fatigue check-in for all completed activities (`NULL` while `in_progress`; enforced `NOT NULL` for `status = 'completed'` by `chk_activity_logs_status_fields` as of Stage 2 migration `0003`). `ON DELETE RESTRICT` prevents deleting a check-in while it serves as an activity's ending check-in. |
 | `duration_minutes` | `INTEGER` | `NULL CHECK (duration_minutes IS NULL OR duration_minutes > 0)` | Optional duration in minutes (`NULL` while `in_progress`; auto-calculated from `ended_at - started_at`, rounded to whole minutes with minimum `1`, when finished or omitted on instant logs with both timestamps; also recalculated on `PATCH` if `started_at`/`ended_at` change without an explicit `duration_minutes` override; manually overridable on finish or edit). |
 | `notes` | `TEXT` | `NULL` | Optional context notes. |
 | `source_event_id` | `UUID` | `NULL REFERENCES upcoming_events(id) ON DELETE SET NULL` | Set when converted from an upcoming event (completed rows only). |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record creation timestamp. |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | Record modification timestamp. |
 
-**Table-Level Check Constraints:**
-- `chk_activity_logs_status_fields`:
+**Table-Level Check Constraints (Hardened in Phase 1.5 Stage 2 per [ADR-006](adrs/006-activity-fatigue-checkins-over-impact-scale.md)):**
+- `chk_activity_logs_status_fields` — **Active (Stage 2, migration `0003`):**
   ```sql
   CHECK (
-    (status = 'completed' AND impact_level BETWEEN 1 AND 5)
+    (status = 'completed' AND end_fatigue_entry_id IS NOT NULL)
     OR
-    (status = 'in_progress' AND impact_level IS NULL AND started_at IS NOT NULL AND ended_at IS NULL AND duration_minutes IS NULL AND source_event_id IS NULL)
+    (status = 'in_progress' AND end_fatigue_entry_id IS NULL AND started_at IS NOT NULL AND ended_at IS NULL AND duration_minutes IS NULL AND source_event_id IS NULL)
   )
+  ```
+  *(Historical note: Stage 1 migration `0002` temporarily allowed `status = 'completed'` with `end_fatigue_entry_id IS NULL` while legacy Phase 1 rows were backfilled prior to `0003`.)*
+- `chk_activity_logs_distinct_fatigue_entries`:
+  ```sql
+  CHECK (start_fatigue_entry_id IS NULL OR end_fatigue_entry_id IS NULL OR start_fatigue_entry_id <> end_fatigue_entry_id)
   ```
 - `chk_activity_logs_time_order`:
   ```sql
@@ -253,6 +259,8 @@ Stores actual draining and restorative activities performed on a given day, incl
 - `uq_activity_logs_single_in_progress ON activity_logs ((1)) WHERE status = 'in_progress'` (enforces at most one in-progress activity at any time at the database level)
 - `idx_activity_logs_date_kind ON activity_logs (activity_date DESC, kind) WHERE status = 'completed'`
 - `idx_activity_logs_template_date ON activity_logs (activity_template_id, activity_date DESC) WHERE activity_template_id IS NOT NULL AND status = 'completed'`
+- `idx_activity_logs_start_fatigue ON activity_logs (start_fatigue_entry_id) WHERE start_fatigue_entry_id IS NOT NULL`
+- `idx_activity_logs_end_fatigue ON activity_logs (end_fatigue_entry_id) WHERE end_fatigue_entry_id IS NOT NULL`
 - `uq_activity_logs_source_event ON activity_logs (source_event_id) WHERE source_event_id IS NOT NULL` (prevents converting the same event twice)
 
 ---
@@ -317,16 +325,16 @@ Standardized columns:
   - For `daily_context_entries`: `NULL` (day-level)
 - `time_of_day` (`TEXT`, nullable — populated for `fatigue_entries` and `activity_logs`, `NULL` for `event` and `daily_context`; used for intra-day ordering when `item_time IS NULL`)
 - `recorded_at` (`TIMESTAMPTZ` — audit timestamp: `fatigue_entries.recorded_at` for check-ins, `created_at` for other item types; available for audit surfacing or secondary tie-breaking)
-- `title`, `score_or_impact` (`NULL` for `daily_context`), `polarity` (`NULL` for `daily_context`), `category` (`activity_logs.category` for activities, `NULL` for other item types), `is_crash_flare` (`false` for `daily_context`), `notes`.
+- `title`, `fatigue_level` (`fatigue_entries.fatigue_level` for check-ins, `NULL` for other item types), `start_fatigue_level` / `end_fatigue_level` (joined from linked `fatigue_entries` for completed activities, `NULL` for other item types), `start_fatigue_entry_id` / `end_fatigue_entry_id` (for completed activities), `expected_outcome` (`kind` — `'draining' | 'restorative' | 'neutral'` for activities and upcoming events, `NULL` for check-ins and daily context), `category` (`activity_logs.category` for activities, `NULL` for other item types), `is_crash_flare` (`false` for `daily_context` and `event`), `notes`.
 
 ### 4.2 Post-MVP Analytical Views *(Deferred to Final Phase 4)*
 > **Deferred Design Notice:** Per product scope, automated statistical analysis is **not part of the MVP**. The views below represent a provisional blueprint; exact formulas and grouping rules will be finalized in a dedicated design pass before Phase 4 once real-world data has been collected.
 
-- **`v_daily_fatigue_summary` *(provisional)*:** Aggregates multiple check-ins per `entry_date` (`checkin_count`, `avg_fatigue`, `max_fatigue`, `min_fatigue`, time-of-day averages, `has_manual_crash`).
+- **`v_daily_fatigue_summary` *(provisional)*:** Aggregates multiple check-ins per `entry_date` (`checkin_count`, `avg_fatigue`, `max_fatigue`, `min_fatigue`, time-of-day averages, `has_manual_crash`) — naturally including both standalone check-ins and activity-linked check-ins since both live in `fatigue_entries`.
 - **`v_daily_context_summary` *(provisional)*:** Aggregates `daily_context_entries` per `entry_date` (distinct factor labels, template IDs, entry count) so trend charts can annotate affected days and lag queries can filter out confounding days (e.g., illness).
 - **`v_daily_with_crash_flags` *(provisional)*:** Builds on `v_daily_fatigue_summary` (joined with `v_daily_context_summary`) to compute rolling baselines, crash flags (`is_manual_crash`, `is_threshold_crash`, `is_spike_crash`, `is_crash_day`), and daily context labels. *To finalize before Phase 4:* calendar-day vs. logged-day baseline window semantics and apples-to-apples spike comparison (`avg` vs. rolling `avg`, `max` vs. rolling `max`).
-- **`v_daily_activity_summary` *(provisional)*:** Aggregates daily completed draining and restorative activity counts, impact sums, max impacts, and minutes (`WHERE status = 'completed'`).
-- **`v_activity_lag_window` *(provisional)*:** Pairs completed activities on date `D` with fatigue outcomes and daily context flags on `D`, `D+1`, `D+2`, and `D+3`. *To finalize before Phase 4:* canonical grouping across template renames (`activity_template_id` vs. ad-hoc name), same-day duplicate activity deduplication to distinct activity-days, restorative effectiveness metrics (`D+1 − D+0` vs. non-activity baseline), and exact confounder-exclusion semantics when filtering out flagged daily factors (activity day `D` vs. full `D..D+3` window).
+- **`v_daily_activity_summary` *(provisional)*:** Aggregates daily completed activity counts by expected outcome (`draining`, `restorative`, `neutral`), total minutes, and immediate observed fatigue shifts (`end_fatigue - start_fatigue` where both check-ins are linked, `WHERE status = 'completed'`).
+- **`v_activity_lag_window` *(provisional)*:** Pairs completed activities on date `D` (including expected outcome `kind`, optional immediate shift `end_fatigue - start_fatigue`, and ending fatigue level) with fatigue outcomes and daily context flags on `D`, `D+1`, `D+2`, and `D+3`, enabling both lag correlation and expectation-vs-reality discrepancy discovery. *To finalize before Phase 4:* canonical grouping across template renames (`activity_template_id` vs. ad-hoc name), same-day duplicate activity deduplication to distinct activity-days, restorative effectiveness metrics (`D+1 − D+0` vs. non-activity baseline), and exact confounder-exclusion semantics when filtering out flagged daily factors (activity day `D` vs. full `D..D+3` window).
 
 ---
 

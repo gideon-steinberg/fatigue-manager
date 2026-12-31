@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ActivityCheckInInputSchema,
   ApiErrorEnvelopeSchema,
   CreateActivityLogSchema,
   CreateActivityTemplateSchema,
@@ -9,10 +10,15 @@ import {
   FinishActivityLogSchema,
   HealthResponseSchema,
   IsoDateSchema,
+  ListActivityLogsQuerySchema,
   StartActivityLogSchema,
+  UpdateActivityLogSchema,
   UpdateSettingsSchema,
   UserSettingsSchema,
 } from '../../index.js';
+
+const SAMPLE_UUID_1 = '11111111-1111-4111-8111-111111111111';
+const SAMPLE_UUID_2 = '22222222-2222-4222-8222-222222222222';
 
 describe('Shared Zod schemas', () => {
   it('validates IsoDateSchema strictly', () => {
@@ -55,38 +61,85 @@ describe('Shared Zod schemas', () => {
     ).toBe(true);
   });
 
-  it('validates activity template and log schemas including time-order rules', () => {
+  it('validates ActivityCheckInInput discriminated union', () => {
+    expect(ActivityCheckInInputSchema.safeParse({ mode: 'new', fatigueLevel: 6 }).success).toBe(
+      true,
+    );
+    expect(
+      ActivityCheckInInputSchema.safeParse({
+        mode: 'new',
+        fatigueLevel: 8,
+        isCrashFlare: true,
+        notes: 'PEM hit',
+      }).success,
+    ).toBe(true);
+    expect(ActivityCheckInInputSchema.safeParse({ mode: 'new', fatigueLevel: 11 }).success).toBe(
+      false,
+    );
+    expect(
+      ActivityCheckInInputSchema.safeParse({
+        mode: 'existing',
+        fatigueEntryId: SAMPLE_UUID_1,
+      }).success,
+    ).toBe(true);
+    expect(
+      ActivityCheckInInputSchema.safeParse({
+        mode: 'existing',
+        fatigueEntryId: 'not-a-uuid',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('validates activity template and log schemas for Phase 1.5 (expected outcomes & linked check-ins)', () => {
+    // Supports draining, restorative, and neutral expected outcomes without defaultImpact
     expect(
       CreateActivityTemplateSchema.safeParse({
         name: '  Grocery shopping  ',
         kind: 'draining',
-        defaultImpact: null,
         category: 'Errands',
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateActivityTemplateSchema.safeParse({
+        name: 'Light reading',
+        kind: 'neutral',
+        defaultDurationMinutes: 30,
       }).success,
     ).toBe(true);
     expect(CreateActivityTemplateSchema.safeParse({ name: '   ', kind: 'draining' }).success).toBe(
       false,
     );
-    expect(
-      CreateActivityTemplateSchema.safeParse({
-        name: 'Walk',
-        kind: 'restorative',
-        defaultImpact: 6,
-      }).success,
-    ).toBe(false);
 
-    // Ad-hoc completed log requires name, kind, impactLevel
+    // Completed log requires endFatigueCheckIn (new or existing)
     expect(
       CreateActivityLogSchema.safeParse({
         activityName: 'Errands',
         kind: 'draining',
-        impactLevel: 3,
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 7 },
+      }).success,
+    ).toBe(true);
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Errands',
+        kind: 'neutral',
+        startFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
+        endFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_2 },
       }).success,
     ).toBe(true);
     expect(
       CreateActivityLogSchema.safeParse({
         activityName: 'Errands',
         kind: 'draining',
+      }).success,
+    ).toBe(false);
+
+    // Same existing fatigueEntryId for start and end must fail
+    expect(
+      CreateActivityLogSchema.safeParse({
+        activityName: 'Errands',
+        kind: 'draining',
+        startFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
+        endFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
       }).success,
     ).toBe(false);
 
@@ -95,7 +148,7 @@ describe('Shared Zod schemas', () => {
       CreateActivityLogSchema.safeParse({
         activityName: 'Errands',
         kind: 'draining',
-        impactLevel: 3,
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
         endedAt: '2026-12-30T02:00:00.000Z',
       }).success,
     ).toBe(false);
@@ -103,26 +156,48 @@ describe('Shared Zod schemas', () => {
       CreateActivityLogSchema.safeParse({
         activityName: 'Errands',
         kind: 'draining',
-        impactLevel: 3,
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
         startedAt: '2026-12-30T03:00:00.000Z',
         endedAt: '2026-12-30T02:00:00.000Z',
       }).success,
     ).toBe(false);
 
-    // Start activity does not require impactLevel
+    // Start activity supports optional startFatigueCheckIn and requires no end check-in
     expect(
-      StartActivityLogSchema.safeParse({ activityName: 'Reading', kind: 'restorative' }).success,
+      StartActivityLogSchema.safeParse({
+        activityName: 'Reading',
+        kind: 'neutral',
+        startFatigueCheckIn: { mode: 'new', fatigueLevel: 4 },
+      }).success,
     ).toBe(true);
 
-    // Finish activity requires impactLevel 1-5 and valid time ordering
-    expect(FinishActivityLogSchema.safeParse({ impactLevel: 4 }).success).toBe(true);
+    // Finish activity requires endFatigueCheckIn and valid time ordering
     expect(
       FinishActivityLogSchema.safeParse({
-        impactLevel: 4,
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
+      }).success,
+    ).toBe(true);
+    expect(FinishActivityLogSchema.safeParse({}).success).toBe(false);
+    expect(
+      FinishActivityLogSchema.safeParse({
+        startFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
+        endFatigueCheckIn: { mode: 'existing', fatigueEntryId: SAMPLE_UUID_1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      FinishActivityLogSchema.safeParse({
+        endFatigueCheckIn: { mode: 'new', fatigueLevel: 6 },
         startedAt: '2026-12-30T03:00:00.000Z',
         endedAt: '2026-12-30T02:00:00.000Z',
       }).success,
     ).toBe(false);
+
+    // PATCH allows clearing startFatigueCheckIn to null, but rejects clearing endFatigueCheckIn to null
+    expect(UpdateActivityLogSchema.safeParse({ startFatigueCheckIn: null }).success).toBe(true);
+    expect(UpdateActivityLogSchema.safeParse({ endFatigueCheckIn: null }).success).toBe(false);
+
+    // Stage 2 retired temporary needsMigration query parameter
+    expect('needsMigration' in ListActivityLogsQuerySchema.shape).toBe(false);
   });
 
   it('validates daily factor template and daily context schemas', () => {

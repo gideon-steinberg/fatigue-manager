@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Archive, Pencil, RotateCcw } from 'lucide-react';
-import type { ActivityKind, ActivityTemplate } from '@fatigue/shared';
+import { ACTIVITY_KIND_VALUES, type ActivityKind, type ActivityTemplate } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
 import {
   useActivityTemplates,
@@ -9,6 +9,7 @@ import {
   useRestoreActivityTemplate,
   useUpdateActivityTemplate,
 } from '../api/hooks';
+import { ACTIVITY_KIND_META } from './activityKindMeta';
 import { useToast } from './ToastProvider';
 
 export function ActivityLibraryTab() {
@@ -18,7 +19,6 @@ export function ActivityLibraryTab() {
   // Create form state
   const [name, setName] = useState('');
   const [kind, setKind] = useState<ActivityKind>('draining');
-  const [defaultImpact, setDefaultImpact] = useState<string>('');
   const [category, setCategory] = useState('');
   const [defaultDuration, setDefaultDuration] = useState('');
   const [notes, setNotes] = useState('');
@@ -29,7 +29,6 @@ export function ActivityLibraryTab() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editKind, setEditKind] = useState<ActivityKind>('draining');
-  const [editImpact, setEditImpact] = useState<string>('');
   const [editCategory, setEditCategory] = useState('');
   const [editDuration, setEditDuration] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -55,7 +54,6 @@ export function ActivityLibraryTab() {
       return;
     }
 
-    const parsedImpact = defaultImpact !== '' ? Number(defaultImpact) : null;
     const parsedDuration = defaultDuration.trim() !== '' ? Number(defaultDuration.trim()) : null;
 
     if (parsedDuration !== null && (!Number.isInteger(parsedDuration) || parsedDuration < 1)) {
@@ -67,13 +65,11 @@ export function ActivityLibraryTab() {
       await createTemplate.mutateAsync({
         name: name.trim(),
         kind,
-        defaultImpact: parsedImpact,
         category: category.trim() || null,
         defaultDurationMinutes: parsedDuration,
         notes: notes.trim() || null,
       });
       setName('');
-      setDefaultImpact('');
       setCategory('');
       setDefaultDuration('');
       setNotes('');
@@ -87,7 +83,6 @@ export function ActivityLibraryTab() {
     setEditingId(t.id);
     setEditName(t.name);
     setEditKind(t.kind);
-    setEditImpact(t.defaultImpact !== null ? String(t.defaultImpact) : '');
     setEditCategory(t.category ?? '');
     setEditDuration(t.defaultDurationMinutes !== null ? String(t.defaultDurationMinutes) : '');
     setEditNotes(t.notes ?? '');
@@ -100,7 +95,6 @@ export function ActivityLibraryTab() {
       setActionError('Template name is required.');
       return;
     }
-    const parsedImpact = editImpact !== '' ? Number(editImpact) : null;
     const parsedDuration = editDuration.trim() !== '' ? Number(editDuration.trim()) : null;
 
     try {
@@ -109,7 +103,6 @@ export function ActivityLibraryTab() {
         input: {
           name: editName.trim(),
           kind: editKind,
-          defaultImpact: parsedImpact,
           category: editCategory.trim() || null,
           defaultDurationMinutes: parsedDuration,
           notes: editNotes.trim() || null,
@@ -178,9 +171,9 @@ export function ActivityLibraryTab() {
           </label>
 
           <label className="flex flex-col gap-1 text-xs">
-            <span style={{ color: 'var(--text-secondary)' }}>Polarity *</span>
+            <span style={{ color: 'var(--text-secondary)' }}>Expected outcome *</span>
             <select
-              aria-label="Template polarity"
+              aria-label="Template expected outcome"
               value={kind}
               onChange={(e) => setKind(e.target.value as ActivityKind)}
               className="rounded-lg border px-3 py-2 text-sm"
@@ -189,27 +182,9 @@ export function ActivityLibraryTab() {
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <option value="draining">Draining</option>
-              <option value="restorative">Restorative</option>
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs">
-            <span style={{ color: 'var(--text-secondary)' }}>Default impact (optional)</span>
-            <select
-              aria-label="Template default impact"
-              value={defaultImpact}
-              onChange={(e) => setDefaultImpact(e.target.value)}
-              className="rounded-lg border px-3 py-2 text-sm"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <option value="">None (ask when logging)</option>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n}
+              {ACTIVITY_KIND_VALUES.map((option) => (
+                <option key={option} value={option}>
+                  {ACTIVITY_KIND_META[option].label}
                 </option>
               ))}
             </select>
@@ -248,7 +223,7 @@ export function ActivityLibraryTab() {
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-xs">
+          <label className="col-span-2 flex flex-col gap-1 text-xs">
             <span style={{ color: 'var(--text-secondary)' }}>Notes (optional)</span>
             <input
               type="text"
@@ -299,7 +274,7 @@ export function ActivityLibraryTab() {
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 text-xs">
-            {(['all', 'draining', 'restorative'] as const).map((option) => (
+            {(['all', ...ACTIVITY_KIND_VALUES] as const).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -345,13 +320,13 @@ export function ActivityLibraryTab() {
 
         {templates.length === 0 ? (
           <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            No activity templates yet. Add frequently repeated draining or restorative activities
-            above.
+            No activity templates yet. Add frequently repeated draining, restorative, or neutral
+            activities above.
           </p>
         ) : (
           <ul className="mt-4 divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {templates.map((t) => {
-              const isDraining = t.kind === 'draining';
+              const kindMeta = ACTIVITY_KIND_META[t.kind];
               const isArchived = t.archivedAt !== null;
               const isEditing = editingId === t.id;
 
@@ -383,7 +358,7 @@ export function ActivityLibraryTab() {
                           }}
                         />
                         <select
-                          aria-label="Edit template polarity"
+                          aria-label="Edit template expected outcome"
                           value={editKind}
                           onChange={(e) => setEditKind(e.target.value as ActivityKind)}
                           className="rounded border px-2 py-1 text-xs"
@@ -392,23 +367,9 @@ export function ActivityLibraryTab() {
                             borderColor: 'var(--border-subtle)',
                           }}
                         >
-                          <option value="draining">Draining</option>
-                          <option value="restorative">Restorative</option>
-                        </select>
-                        <select
-                          aria-label="Edit template default impact"
-                          value={editImpact}
-                          onChange={(e) => setEditImpact(e.target.value)}
-                          className="rounded border px-2 py-1 text-xs"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        >
-                          <option value="">No default impact</option>
-                          {[1, 2, 3, 4, 5].map((n) => (
-                            <option key={n} value={n}>
-                              Impact {n}
+                          {ACTIVITY_KIND_VALUES.map((option) => (
+                            <option key={option} value={option}>
+                              {ACTIVITY_KIND_META[option].label}
                             </option>
                           ))}
                         </select>
@@ -443,7 +404,7 @@ export function ActivityLibraryTab() {
                           value={editNotes}
                           onChange={(e) => setEditNotes(e.target.value)}
                           placeholder="Notes"
-                          className="rounded border px-2 py-1 text-xs"
+                          className="col-span-2 rounded border px-2 py-1 text-xs"
                           style={{
                             backgroundColor: 'var(--bg-surface)',
                             borderColor: 'var(--border-subtle)',
@@ -475,23 +436,18 @@ export function ActivityLibraryTab() {
                         <span
                           className="rounded-md px-2 py-0.5 text-xs font-semibold"
                           style={{
-                            backgroundColor: isDraining
-                              ? 'var(--accent-drain-soft)'
-                              : 'var(--accent-restore-soft)',
-                            color: isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)',
+                            backgroundColor: kindMeta.soft,
+                            color: kindMeta.accent,
                           }}
                         >
-                          {isDraining ? '− Draining' : '+ Restorative'}
+                          {kindMeta.badgeText}
                         </span>
                         <span className="font-medium">{t.name}</span>
-                        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                          {t.defaultImpact !== null
-                            ? `${isDraining ? 'Drain' : 'Recovery'} ${t.defaultImpact}`
-                            : 'Impact unset'}
-                          {t.defaultDurationMinutes !== null
-                            ? ` · ${t.defaultDurationMinutes}m`
-                            : ''}
-                        </span>
+                        {t.defaultDurationMinutes !== null && (
+                          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            {t.defaultDurationMinutes}m
+                          </span>
+                        )}
                         {t.category && (
                           <span
                             className="rounded px-1.5 py-0.5 text-xs"
@@ -501,6 +457,11 @@ export function ActivityLibraryTab() {
                             }}
                           >
                             {t.category}
+                          </span>
+                        )}
+                        {t.notes && (
+                          <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                            — {t.notes}
                           </span>
                         )}
                         {isArchived && (

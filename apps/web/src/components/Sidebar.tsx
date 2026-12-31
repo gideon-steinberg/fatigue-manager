@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Theme } from '@fatigue/shared';
 import { useInProgressActivity } from '../api/hooks';
+import { ACTIVITY_KIND_META } from './activityKindMeta';
 
 interface SidebarProps {
   theme: Theme;
@@ -69,10 +70,7 @@ export function Sidebar({ theme, onToggleTheme }: SidebarProps) {
                   aria-label="Activity in progress"
                   className="h-2 w-2 rounded-full"
                   style={{
-                    backgroundColor:
-                      inProgressActivity.kind === 'draining'
-                        ? 'var(--accent-drain)'
-                        : 'var(--accent-restore)',
+                    backgroundColor: ACTIVITY_KIND_META[inProgressActivity.kind].accent,
                   }}
                 />
               )}

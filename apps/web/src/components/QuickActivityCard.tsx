@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
+  ACTIVITY_KIND_VALUES,
   TIME_OF_DAY_VALUES,
   formatDateShort,
   getNzDateString,
@@ -16,8 +17,18 @@ import {
   useCreateActivityLog,
   useCreateActivityTemplate,
   useDeleteActivityLog,
+  useDeleteFatigueEntry,
   useStartActivityLog,
 } from '../api/hooks';
+import {
+  ActivityCheckInPicker,
+  createEmptyNewCheckInDraft,
+  createNoneCheckInDraft,
+  draftToActivityCheckInInput,
+  getSelectedExistingId,
+  type CheckInDraft,
+} from './ActivityCheckInPicker';
+import { ACTIVITY_KIND_META } from './activityKindMeta';
 import { useToast } from './ToastProvider';
 
 interface QuickActivityCardProps {
@@ -40,7 +51,9 @@ export function QuickActivityCard({
   const [selectedTemplate, setSelectedTemplate] = useState<ActivityTemplate | null>(null);
   const [activityName, setActivityName] = useState('');
   const [saveToLibrary, setSaveToLibrary] = useState(false);
-  const [impactLevel, setImpactLevel] = useState<number | null>(null);
+  const [startCheckIn, setStartCheckIn] = useState<CheckInDraft>(createNoneCheckInDraft);
+  const [endCheckIn, setEndCheckIn] = useState<CheckInDraft>(createEmptyNewCheckInDraft);
+  const [pickerResetKey, setPickerResetKey] = useState(0);
   const [category, setCategory] = useState('');
   const [durationMinutes, setDurationMinutes] = useState('');
   const [activityDate, setActivityDate] = useState(todayNz);
@@ -57,6 +70,7 @@ export function QuickActivityCard({
   const createLog = useCreateActivityLog();
   const startLog = useStartActivityLog();
   const deleteLog = useDeleteActivityLog();
+  const deleteFatigue = useDeleteFatigueEntry();
   const { showToast } = useToast();
 
   const filteredTemplates = useMemo(() => {
@@ -75,7 +89,6 @@ export function QuickActivityCard({
     if (selectedTemplate && selectedTemplate.kind !== nextKind) {
       setSelectedTemplate(null);
       setActivityName('');
-      setImpactLevel(null);
       setCategory('');
       setDurationMinutes('');
     }
@@ -86,7 +99,6 @@ export function QuickActivityCard({
     if (selectedTemplate?.id === template.id) {
       setSelectedTemplate(null);
       setActivityName('');
-      setImpactLevel(null);
       setCategory('');
       setDurationMinutes('');
       return;
@@ -94,7 +106,6 @@ export function QuickActivityCard({
     setSelectedTemplate(template);
     setActivityName(template.name);
     setSaveToLibrary(false);
-    setImpactLevel(template.defaultImpact);
     setCategory(template.category ?? '');
     setDurationMinutes(
       template.defaultDurationMinutes !== null ? String(template.defaultDurationMinutes) : '',
@@ -108,7 +119,9 @@ export function QuickActivityCard({
     setActivityName('');
     setSearch('');
     setSaveToLibrary(false);
-    setImpactLevel(null);
+    setStartCheckIn(createNoneCheckInDraft());
+    setEndCheckIn(createEmptyNewCheckInDraft());
+    setPickerResetKey((k) => k + 1);
     setCategory('');
     setDurationMinutes('');
     setActivityDate(getNzDateString());
@@ -135,23 +148,41 @@ export function QuickActivityCard({
     const trimmedCategory = category.trim().length > 0 ? category.trim() : null;
     const trimmedNotes = notes.trim().length > 0 ? notes.trim() : null;
 
-    let parsedDuration: number | undefined;
-    if (mode === 'completed' && durationMinutes.trim().length > 0) {
-      const num = Number(durationMinutes.trim());
-      if (!Number.isInteger(num) || num < 1) {
-        setErrorMessage('Duration must be a positive whole number of minutes.');
-        return;
-      }
-      parsedDuration = num;
+    const startCheckInInput = draftToActivityCheckInInput(startCheckIn);
+    if (startCheckIn.mode !== 'none' && !startCheckInInput) {
+      setErrorMessage('Complete the starting fatigue check-in or switch it to None.');
+      return;
     }
 
-    if (mode === 'completed' && impactLevel === null) {
-      setErrorMessage(
-        kind === 'draining'
-          ? 'Select a drain level (1–5) before logging.'
-          : 'Select a recovery level (1–5) before logging.',
-      );
-      return;
+    let parsedDuration: number | undefined;
+    let endCheckInInput = null as ReturnType<typeof draftToActivityCheckInInput>;
+
+    if (mode === 'completed') {
+      endCheckInInput = draftToActivityCheckInInput(endCheckIn);
+      if (!endCheckInInput) {
+        setErrorMessage(
+          'Select a fatigue level (1–10) or attach an existing ending check-in before logging.',
+        );
+        return;
+      }
+
+      if (
+        startCheckInInput?.mode === 'existing' &&
+        endCheckInInput.mode === 'existing' &&
+        startCheckInInput.fatigueEntryId === endCheckInInput.fatigueEntryId
+      ) {
+        setErrorMessage('Starting and ending check-ins must be different entries.');
+        return;
+      }
+
+      if (durationMinutes.trim().length > 0) {
+        const num = Number(durationMinutes.trim());
+        if (!Number.isInteger(num) || num < 1) {
+          setErrorMessage('Duration must be a positive whole number of minutes.');
+          return;
+        }
+        parsedDuration = num;
+      }
     }
 
     let startedAtIso: string | undefined;
@@ -180,7 +211,6 @@ export function QuickActivityCard({
         const createdTemplate = await createTemplate.mutateAsync({
           name: trimmedName,
           kind,
-          defaultImpact: mode === 'completed' ? impactLevel : null,
           category: trimmedCategory,
           defaultDurationMinutes: parsedDuration ?? null,
         });
@@ -188,24 +218,26 @@ export function QuickActivityCard({
       }
 
       if (mode === 'start') {
-        const started = await startLog.mutateAsync({
+        const res = await startLog.mutateAsync({
           ...(templateIdToLink
             ? { activityTemplateId: templateIdToLink }
             : { activityName: trimmedName, kind }),
           category: trimmedCategory,
+          ...(startCheckInInput ? { startFatigueCheckIn: startCheckInInput } : {}),
           notes: trimmedNotes,
         });
         resetForm();
-        showToast({ message: `Started "${started.activityName}"` });
+        showToast({ message: `Started "${res.activity.activityName}"` });
       } else {
-        const created = await createLog.mutateAsync({
+        const res = await createLog.mutateAsync({
           ...(templateIdToLink
             ? { activityTemplateId: templateIdToLink }
             : { activityName: trimmedName, kind }),
           activityName: trimmedName || undefined,
           kind,
           category: trimmedCategory,
-          impactLevel: impactLevel!,
+          ...(startCheckInInput ? { startFatigueCheckIn: startCheckInInput } : {}),
+          endFatigueCheckIn: endCheckInInput!,
           activityDate,
           ...(startedAtIso ? { startedAt: startedAtIso } : {}),
           ...(endedAtIso ? { endedAt: endedAtIso } : {}),
@@ -215,10 +247,13 @@ export function QuickActivityCard({
         });
         resetForm();
         showToast({
-          message: `${created.activityName} logged`,
+          message: `${res.activity.activityName} logged`,
           undoLabel: 'Undo',
           onUndo: async () => {
-            await deleteLog.mutateAsync(created.id);
+            await deleteLog.mutateAsync(res.activity.id);
+            for (const createdId of res.createdFatigueEntryIds) {
+              await deleteFatigue.mutateAsync(createdId);
+            }
           },
         });
       }
@@ -233,8 +268,9 @@ export function QuickActivityCard({
     }
   };
 
-  const isDraining = kind === 'draining';
+  const kindMeta = ACTIVITY_KIND_META[kind];
   const busy = createTemplate.isPending || createLog.isPending || startLog.isPending;
+  const checkInDate = mode === 'completed' ? activityDate : todayNz;
 
   return (
     <form
@@ -297,36 +333,34 @@ export function QuickActivityCard({
           </div>
         </div>
 
-        {/* Polarity Toggle */}
-        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Activity polarity">
-          <button
-            type="button"
-            data-testid="activity-kind-draining"
-            aria-pressed={isDraining}
-            onClick={() => handleKindChange('draining')}
-            className="rounded-lg border px-3 py-2 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor: isDraining ? 'var(--accent-drain-soft)' : 'var(--bg-canvas)',
-              borderColor: isDraining ? 'var(--accent-drain)' : 'var(--border-subtle)',
-              color: isDraining ? 'var(--accent-drain)' : 'var(--text-secondary)',
-            }}
-          >
-            − Draining
-          </button>
-          <button
-            type="button"
-            data-testid="activity-kind-restorative"
-            aria-pressed={!isDraining}
-            onClick={() => handleKindChange('restorative')}
-            className="rounded-lg border px-3 py-2 text-xs font-semibold transition-colors"
-            style={{
-              backgroundColor: !isDraining ? 'var(--accent-restore-soft)' : 'var(--bg-canvas)',
-              borderColor: !isDraining ? 'var(--accent-restore)' : 'var(--border-subtle)',
-              color: !isDraining ? 'var(--accent-restore)' : 'var(--text-secondary)',
-            }}
-          >
-            + Restorative
-          </button>
+        {/* Expected Outcome Toggle */}
+        <div className="space-y-1">
+          <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+            Expected outcome
+          </span>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Expected outcome">
+            {ACTIVITY_KIND_VALUES.map((option) => {
+              const meta = ACTIVITY_KIND_META[option];
+              const isSelected = kind === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  data-testid={`activity-kind-${option}`}
+                  aria-pressed={isSelected}
+                  onClick={() => handleKindChange(option)}
+                  className="rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors"
+                  style={{
+                    backgroundColor: isSelected ? meta.soft : 'var(--bg-canvas)',
+                    borderColor: isSelected ? meta.accent : 'var(--border-subtle)',
+                    color: isSelected ? meta.accent : 'var(--text-secondary)',
+                  }}
+                >
+                  {meta.badgeText}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Library Chips */}
@@ -353,8 +387,6 @@ export function QuickActivityCard({
             >
               {filteredTemplates.map((template) => {
                 const isSelected = selectedTemplate?.id === template.id;
-                const accent = isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)';
-                const soft = isDraining ? 'var(--accent-drain-soft)' : 'var(--accent-restore-soft)';
                 return (
                   <button
                     key={template.id}
@@ -364,15 +396,15 @@ export function QuickActivityCard({
                     onClick={() => handlePickTemplate(template)}
                     className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
                     style={{
-                      backgroundColor: isSelected ? soft : 'var(--bg-subtle)',
-                      borderColor: isSelected ? accent : 'var(--border-subtle)',
-                      color: isSelected ? accent : 'var(--text-primary)',
+                      backgroundColor: isSelected ? kindMeta.soft : 'var(--bg-subtle)',
+                      borderColor: isSelected ? kindMeta.accent : 'var(--border-subtle)',
+                      color: isSelected ? kindMeta.accent : 'var(--text-primary)',
                     }}
                   >
-                    {template.name}{' '}
-                    <span style={{ opacity: 0.75 }}>
-                      ({template.defaultImpact !== null ? template.defaultImpact : '—'})
-                    </span>
+                    {template.name}
+                    {template.defaultDurationMinutes !== null && (
+                      <span style={{ opacity: 0.75 }}> ({template.defaultDurationMinutes}m)</span>
+                    )}
                   </button>
                 );
               })}
@@ -424,52 +456,40 @@ export function QuickActivityCard({
           )}
         </div>
 
-        {/* Completed Mode: Impact 1-5 + Optional Details */}
+        {/* Optional Starting Fatigue Check-In (both Completed & Start modes) */}
+        <ActivityCheckInPicker
+          key={`start-${pickerResetKey}`}
+          label="Starting fatigue check-in (optional)"
+          required={false}
+          collapsible
+          date={checkInDate}
+          value={startCheckIn}
+          onChange={(next) => {
+            setStartCheckIn(next);
+            setErrorMessage(null);
+          }}
+          excludeFatigueEntryId={mode === 'completed' ? getSelectedExistingId(endCheckIn) : null}
+          testIdPrefix="activity-start-checkin"
+          compact
+        />
+
+        {/* Completed Mode: Mandatory Ending Check-In + Optional Details */}
         {mode === 'completed' ? (
           <>
-            <div className="space-y-1.5">
-              <div className="flex items-baseline justify-between text-xs">
-                <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  {isDraining ? 'Drain (1–5)' : 'Recovery (1–5)'}
-                </span>
-                <span style={{ color: 'var(--text-secondary)' }}>
-                  {isDraining ? '1 mild → 5 extreme' : '1 light → 5 deep'}
-                </span>
-              </div>
-              <div
-                className="grid grid-cols-5 gap-2"
-                role="group"
-                aria-label={isDraining ? 'Drain level 1 to 5' : 'Recovery level 1 to 5'}
-              >
-                {[1, 2, 3, 4, 5].map((level) => {
-                  const isSelected = impactLevel === level;
-                  const accent = isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)';
-                  const soft = isDraining
-                    ? 'var(--accent-drain-soft)'
-                    : 'var(--accent-restore-soft)';
-                  return (
-                    <button
-                      key={level}
-                      type="button"
-                      data-testid={`activity-impact-${level}`}
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        setImpactLevel(level);
-                        setErrorMessage(null);
-                      }}
-                      className="h-10 rounded-lg border text-sm font-semibold transition-all"
-                      style={{
-                        backgroundColor: isSelected ? soft : 'var(--bg-subtle)',
-                        borderColor: isSelected ? accent : 'var(--border-subtle)',
-                        color: isSelected ? accent : 'var(--text-primary)',
-                      }}
-                    >
-                      {level}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <ActivityCheckInPicker
+              key={`end-${pickerResetKey}`}
+              label="Ending fatigue check-in"
+              required
+              date={activityDate}
+              value={endCheckIn}
+              onChange={(next) => {
+                setEndCheckIn(next);
+                setErrorMessage(null);
+              }}
+              excludeFatigueEntryId={getSelectedExistingId(startCheckIn)}
+              testIdPrefix="activity-end-checkin"
+              compact
+            />
 
             <div>
               <button
@@ -628,8 +648,8 @@ export function QuickActivityCard({
           /* Start Now Mode */
           <div className="space-y-2.5">
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Records the start time now. You&apos;ll rate the actual{' '}
-              {isDraining ? 'drain' : 'recovery'} when you finish.
+              Records the start time now. You&apos;ll record or attach your ending fatigue check-in
+              when you finish.
             </p>
             <div className="grid grid-cols-2 gap-2.5">
               <input
@@ -715,7 +735,7 @@ export function QuickActivityCard({
           disabled={busy}
           className="rounded-lg px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           style={{
-            backgroundColor: isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)',
+            backgroundColor: kind === 'neutral' ? 'var(--accent-primary)' : kindMeta.accent,
           }}
         >
           {busy ? 'Saving…' : mode === 'completed' ? 'Log Activity' : 'Start Activity'}

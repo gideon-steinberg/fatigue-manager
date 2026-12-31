@@ -6,7 +6,7 @@
 ## Context
 
 PostgreSQL is a required non-functional constraint (NFR-6). The application needs:
-- Reliable daily logging with strict constraints (`fatigue_level` 1–10, `impact_level` 1–5, unique event conversion)
+- Reliable daily logging with strict constraints (`fatigue_level` 1–10, linked activity fatigue check-ins per [ADR-006](006-activity-fatigue-checkins-over-impact-scale.md) replacing the original `impact_level` 1–5 scale, unique event conversion)
 - Time-series analytical queries (rolling 14-day baselines, crash detection, and Day 0..+3 lag correlations)
 - Safe, transparent direct SQL access for Google Antigravity ad-hoc analysis
 

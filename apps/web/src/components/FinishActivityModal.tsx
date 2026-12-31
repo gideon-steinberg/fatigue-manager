@@ -9,7 +9,17 @@ import {
   type ActivityTemplate,
 } from '@fatigue/shared';
 import { ApiClientError } from '../api/client';
-import { useFinishActivityLog } from '../api/hooks';
+import { useDeleteActivityLog, useDeleteFatigueEntry, useFinishActivityLog } from '../api/hooks';
+import {
+  ActivityCheckInPicker,
+  createEmptyNewCheckInDraft,
+  createExistingCheckInDraft,
+  createNoneCheckInDraft,
+  draftToActivityCheckInInput,
+  getSelectedExistingId,
+  type CheckInDraft,
+} from './ActivityCheckInPicker';
+import { ACTIVITY_KIND_META } from './activityKindMeta';
 import { useToast } from './ToastProvider';
 
 interface FinishActivityModalProps {
@@ -34,17 +44,22 @@ export function FinishActivityModal({
   const [endDate, setEndDate] = useState(initialEnd.date);
   const [endTime, setEndTime] = useState(initialEnd.time);
   const [durationOverride, setDurationOverride] = useState('');
-  const [impactLevel, setImpactLevel] = useState<number | null>(
-    linkedTemplate?.defaultImpact ?? null,
+  const [startCheckIn, setStartCheckIn] = useState<CheckInDraft>(() =>
+    activity.startFatigueEntryId
+      ? createExistingCheckInDraft(activity.startFatigueEntryId)
+      : createNoneCheckInDraft(),
   );
+  const [endCheckIn, setEndCheckIn] = useState<CheckInDraft>(createEmptyNewCheckInDraft);
   const [category, setCategory] = useState(activity.category ?? '');
   const [notes, setNotes] = useState(activity.notes ?? '');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const finishMutation = useFinishActivityLog();
+  const deleteLog = useDeleteActivityLog();
+  const deleteFatigue = useDeleteFatigueEntry();
   const { showToast } = useToast();
 
-  const isDraining = activity.kind === 'draining';
+  const kindMeta = ACTIVITY_KIND_META[activity.kind];
 
   const isPotentiallyForgotten = useMemo(() => {
     if (!activity.startedAt) {
@@ -91,12 +106,27 @@ export function FinishActivityModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (impactLevel === null) {
-      setErrorMessage(
-        isDraining ? 'Select actual drain level (1–5).' : 'Select actual recovery level (1–5).',
-      );
+    const endCheckInInput = draftToActivityCheckInInput(endCheckIn);
+    if (!endCheckInInput) {
+      setErrorMessage('Select a fatigue level (1–10) or attach an existing ending check-in.');
       return;
     }
+
+    const startCheckInInput = draftToActivityCheckInInput(startCheckIn);
+    if (startCheckIn.mode !== 'none' && !startCheckInInput) {
+      setErrorMessage('Complete the starting fatigue check-in or switch it to None.');
+      return;
+    }
+
+    if (
+      startCheckInInput?.mode === 'existing' &&
+      endCheckInInput.mode === 'existing' &&
+      startCheckInInput.fatigueEntryId === endCheckInInput.fatigueEntryId
+    ) {
+      setErrorMessage('Starting and ending check-ins must be different entries.');
+      return;
+    }
+
     if (!computedPreview.startIso || !computedPreview.endIso) {
       setErrorMessage(computedPreview.error ?? 'Check start and end times.');
       return;
@@ -112,12 +142,32 @@ export function FinishActivityModal({
       parsedOverride = num;
     }
 
+    // Determine whether startFatigueCheckIn should be sent (unchanged / cleared / updated)
+    let startPatch:
+      | { startFatigueCheckIn: null }
+      | { startFatigueCheckIn: NonNullable<typeof startCheckInInput> }
+      | Record<string, never> = {};
+    if (startCheckIn.mode === 'none') {
+      if (activity.startFatigueEntryId !== null) {
+        startPatch = { startFatigueCheckIn: null };
+      }
+    } else if (
+      startCheckInInput &&
+      !(
+        startCheckInInput.mode === 'existing' &&
+        startCheckInInput.fatigueEntryId === activity.startFatigueEntryId
+      )
+    ) {
+      startPatch = { startFatigueCheckIn: startCheckInInput };
+    }
+
     setErrorMessage(null);
     try {
-      await finishMutation.mutateAsync({
+      const res = await finishMutation.mutateAsync({
         id: activity.id,
         input: {
-          impactLevel,
+          ...startPatch,
+          endFatigueCheckIn: endCheckInInput,
           startedAt: computedPreview.startIso,
           endedAt: computedPreview.endIso,
           ...(parsedOverride !== undefined ? { durationMinutes: parsedOverride } : {}),
@@ -126,7 +176,16 @@ export function FinishActivityModal({
         },
       });
 
-      showToast({ message: `${activity.activityName} finished` });
+      showToast({
+        message: `${res.activity.activityName} finished`,
+        undoLabel: 'Undo',
+        onUndo: async () => {
+          await deleteLog.mutateAsync(res.activity.id);
+          for (const createdId of res.createdFatigueEntryIds) {
+            await deleteFatigue.mutateAsync(createdId);
+          }
+        },
+      });
       onClose();
     } catch (err) {
       setErrorMessage(err instanceof ApiClientError ? err.message : 'Could not finish activity.');
@@ -142,7 +201,7 @@ export function FinishActivityModal({
       data-testid="finish-activity-modal"
     >
       <div
-        className="w-full max-w-lg rounded-2xl border p-6 shadow-xl"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border p-6 shadow-xl"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-subtle)',
@@ -157,13 +216,11 @@ export function FinishActivityModal({
               <span
                 className="rounded px-2 py-0.5 text-xs font-semibold"
                 style={{
-                  backgroundColor: isDraining
-                    ? 'var(--accent-drain-soft)'
-                    : 'var(--accent-restore-soft)',
-                  color: isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)',
+                  backgroundColor: kindMeta.soft,
+                  color: kindMeta.accent,
                 }}
               >
-                {isDraining ? '− Draining' : '+ Restorative'}
+                {kindMeta.badgeText}
               </span>
               <span className="font-medium">{activity.activityName}</span>
             </div>
@@ -205,46 +262,35 @@ export function FinishActivityModal({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
-          <div className="space-y-2">
-            <div className="flex items-baseline justify-between">
-              <span
-                className="text-xs font-semibold uppercase tracking-wide"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {isDraining ? 'Actual Drain (1–5)' : 'Actual Recovery (1–5)'}
-              </span>
-              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {isDraining ? '1 mild → 5 extreme' : '1 light → 5 deep'}
-              </span>
-            </div>
-            <div className="grid grid-cols-5 gap-2" role="group" aria-label="Actual impact level">
-              {[1, 2, 3, 4, 5].map((level) => {
-                const selected = impactLevel === level;
-                const accent = isDraining ? 'var(--accent-drain)' : 'var(--accent-restore)';
-                const soft = isDraining ? 'var(--accent-drain-soft)' : 'var(--accent-restore-soft)';
-                return (
-                  <button
-                    key={level}
-                    type="button"
-                    data-testid={`finish-impact-${level}`}
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setImpactLevel(level);
-                      setErrorMessage(null);
-                    }}
-                    className="h-10 rounded-lg border text-sm font-semibold transition-all"
-                    style={{
-                      backgroundColor: selected ? soft : 'var(--bg-subtle)',
-                      borderColor: selected ? accent : 'var(--border-subtle)',
-                      color: selected ? accent : 'var(--text-primary)',
-                    }}
-                  >
-                    {level}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <ActivityCheckInPicker
+            label="Ending fatigue check-in"
+            required
+            date={startDate}
+            value={endCheckIn}
+            onChange={(next) => {
+              setEndCheckIn(next);
+              setErrorMessage(null);
+            }}
+            excludeFatigueEntryId={getSelectedExistingId(startCheckIn)}
+            testIdPrefix="finish-end-checkin"
+            compact
+          />
+
+          <ActivityCheckInPicker
+            label="Starting fatigue check-in (optional)"
+            required={false}
+            collapsible
+            defaultOpen={Boolean(activity.startFatigueEntryId)}
+            date={startDate}
+            value={startCheckIn}
+            onChange={(next) => {
+              setStartCheckIn(next);
+              setErrorMessage(null);
+            }}
+            excludeFatigueEntryId={getSelectedExistingId(endCheckIn)}
+            testIdPrefix="finish-start-checkin"
+            compact
+          />
 
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1 text-xs">

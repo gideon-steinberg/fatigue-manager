@@ -8,6 +8,30 @@ export const FatigueLevelSchema = z
   .min(1, 'Fatigue level must be between 1 and 10')
   .max(10, 'Fatigue level must be between 1 and 10');
 
+export const LINKED_ACTIVITY_ROLE_VALUES = ['start', 'end'] as const;
+export const LinkedActivityRoleSchema = z.enum(LINKED_ACTIVITY_ROLE_VALUES);
+export type LinkedActivityRole = z.infer<typeof LinkedActivityRoleSchema>;
+
+export const LinkedActivityRefSchema = z.object({
+  activityLogId: UuidSchema,
+  activityName: z.string(),
+  role: LinkedActivityRoleSchema,
+});
+
+export type LinkedActivityRef = z.infer<typeof LinkedActivityRefSchema>;
+
+export const LinkedFatigueSummarySchema = z.object({
+  id: UuidSchema,
+  entryDate: IsoDateSchema,
+  recordedAt: IsoDateTimeSchema,
+  timeOfDay: TimeOfDaySchema,
+  fatigueLevel: FatigueLevelSchema,
+  isCrashFlare: z.boolean(),
+  notes: z.string().nullable(),
+});
+
+export type LinkedFatigueSummary = z.infer<typeof LinkedFatigueSummarySchema>;
+
 export const FatigueEntrySchema = z.object({
   id: UuidSchema,
   entryDate: IsoDateSchema,
@@ -16,6 +40,7 @@ export const FatigueEntrySchema = z.object({
   fatigueLevel: FatigueLevelSchema,
   isCrashFlare: z.boolean(),
   notes: z.string().nullable(),
+  linkedActivities: z.array(LinkedActivityRefSchema),
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });

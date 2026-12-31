@@ -61,7 +61,6 @@ export const activityTemplates = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     name: text('name').notNull(),
     kind: text('kind').notNull(),
-    defaultImpact: smallint('default_impact'),
     category: text('category'),
     defaultDurationMinutes: integer('default_duration_minutes'),
     notes: text('notes'),
@@ -71,10 +70,9 @@ export const activityTemplates = pgTable(
   },
   (table) => [
     check('chk_activity_templates_name_nonempty', sql`length(trim(${table.name})) > 0`),
-    check('chk_activity_templates_kind', sql`${table.kind} IN ('draining', 'restorative')`),
     check(
-      'chk_activity_templates_default_impact',
-      sql`${table.defaultImpact} IS NULL OR ${table.defaultImpact} BETWEEN 1 AND 5`,
+      'chk_activity_templates_kind',
+      sql`${table.kind} IN ('draining', 'restorative', 'neutral')`,
     ),
     check(
       'chk_activity_templates_default_duration',
@@ -104,7 +102,12 @@ export const activityLogs = pgTable(
     activityName: text('activity_name').notNull(),
     kind: text('kind').notNull(),
     category: text('category'),
-    impactLevel: smallint('impact_level'),
+    startFatigueEntryId: uuid('start_fatigue_entry_id').references(() => fatigueEntries.id, {
+      onDelete: 'set null',
+    }),
+    endFatigueEntryId: uuid('end_fatigue_entry_id').references(() => fatigueEntries.id, {
+      onDelete: 'restrict',
+    }),
     durationMinutes: integer('duration_minutes'),
     notes: text('notes'),
     sourceEventId: uuid('source_event_id'),
@@ -114,7 +117,7 @@ export const activityLogs = pgTable(
   (table) => [
     check('chk_activity_logs_status', sql`${table.status} IN ('in_progress', 'completed')`),
     check('chk_activity_logs_name_nonempty', sql`length(trim(${table.activityName})) > 0`),
-    check('chk_activity_logs_kind', sql`${table.kind} IN ('draining', 'restorative')`),
+    check('chk_activity_logs_kind', sql`${table.kind} IN ('draining', 'restorative', 'neutral')`),
     check(
       'chk_activity_logs_time_of_day',
       sql`${table.timeOfDay} IS NULL OR ${table.timeOfDay} IN ('morning', 'afternoon', 'evening', 'night')`,
@@ -125,7 +128,11 @@ export const activityLogs = pgTable(
     ),
     check(
       'chk_activity_logs_status_fields',
-      sql`(${table.status} = 'completed' AND ${table.impactLevel} BETWEEN 1 AND 5) OR (${table.status} = 'in_progress' AND ${table.impactLevel} IS NULL AND ${table.startedAt} IS NOT NULL AND ${table.endedAt} IS NULL AND ${table.durationMinutes} IS NULL AND ${table.sourceEventId} IS NULL)`,
+      sql`(${table.status} = 'completed' AND ${table.endFatigueEntryId} IS NOT NULL) OR (${table.status} = 'in_progress' AND ${table.endFatigueEntryId} IS NULL AND ${table.startedAt} IS NOT NULL AND ${table.endedAt} IS NULL AND ${table.durationMinutes} IS NULL AND ${table.sourceEventId} IS NULL)`,
+    ),
+    check(
+      'chk_activity_logs_distinct_fatigue_entries',
+      sql`${table.startFatigueEntryId} IS NULL OR ${table.endFatigueEntryId} IS NULL OR ${table.startFatigueEntryId} <> ${table.endFatigueEntryId}`,
     ),
     check(
       'chk_activity_logs_time_order',
@@ -140,6 +147,12 @@ export const activityLogs = pgTable(
     index('idx_activity_logs_template_date')
       .on(table.activityTemplateId, sql`${table.activityDate} DESC`)
       .where(sql`${table.activityTemplateId} IS NOT NULL AND ${table.status} = 'completed'`),
+    index('idx_activity_logs_start_fatigue')
+      .on(table.startFatigueEntryId)
+      .where(sql`${table.startFatigueEntryId} IS NOT NULL`),
+    index('idx_activity_logs_end_fatigue')
+      .on(table.endFatigueEntryId)
+      .where(sql`${table.endFatigueEntryId} IS NOT NULL`),
     uniqueIndex('uq_activity_logs_source_event')
       .on(table.sourceEventId)
       .where(sql`${table.sourceEventId} IS NOT NULL`),

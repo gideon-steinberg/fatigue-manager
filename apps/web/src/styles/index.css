@@ -14,6 +14,8 @@
   --accent-drain-soft: #fbf0eb;
   --accent-restore: #3f7d6b;
   --accent-restore-soft: #eaf4f0;
+  --accent-neutral: #5c6b7a;
+  --accent-neutral-soft: #eef2f6;
   --accent-context: #665f8e;
   --accent-context-soft: #f0eef7;
   --accent-crash: #a8485b;
@@ -40,6 +42,8 @@
   --accent-drain-soft: #362521;
   --accent-restore: #6eb39d;
   --accent-restore-soft: #1e332d;
+  --accent-neutral: #9ba9b8;
+  --accent-neutral-soft: #252f3c;
   --accent-context: #a69fd1;
   --accent-context-soft: #292638;
   --accent-crash: #e28698;

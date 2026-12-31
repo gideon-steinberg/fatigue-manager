@@ -62,6 +62,28 @@ export function isPgUniqueViolation(err: unknown, constraintName?: string): bool
   return true;
 }
 
+export function isPgForeignKeyViolation(err: unknown, constraintName?: string): boolean {
+  const info = getPgErrorInfo(err);
+  if (info.code !== '23503') {
+    return false;
+  }
+  if (constraintName !== undefined) {
+    return info.constraint === constraintName;
+  }
+  return true;
+}
+
+export function isPgCheckViolation(err: unknown, constraintName?: string): boolean {
+  const info = getPgErrorInfo(err);
+  if (info.code !== '23514') {
+    return false;
+  }
+  if (constraintName !== undefined) {
+    return info.constraint === constraintName;
+  }
+  return true;
+}
+
 /** Normalizes optional text values so blank strings are stored as SQL NULL. */
 export function normalizeOptionalText(value: string | null | undefined): string | null {
   if (value === null || value === undefined) {

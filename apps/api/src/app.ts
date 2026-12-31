@@ -55,13 +55,6 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     async () => app.swagger(),
   );
 
-  await app.register(healthRoutes, { pool: options.dbClient.pool });
-  await app.register(fatigueRoutes, { db: options.dbClient.db });
-  await app.register(activityTemplateRoutes, { db: options.dbClient.db });
-  await app.register(activityLogRoutes, { db: options.dbClient.db });
-  await app.register(dailyFactorTemplateRoutes, { db: options.dbClient.db });
-  await app.register(dailyContextRoutes, { db: options.dbClient.db });
-
   app.setNotFoundHandler((request, reply) => {
     return reply
       .status(404)
@@ -91,6 +84,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     return reply.status(statusCode).send(buildErrorEnvelope(code, message));
   });
+
+  await app.register(healthRoutes, { pool: options.dbClient.pool });
+  await app.register(fatigueRoutes, { db: options.dbClient.db });
+  await app.register(activityTemplateRoutes, { db: options.dbClient.db });
+  await app.register(activityLogRoutes, { db: options.dbClient.db });
+  await app.register(dailyFactorTemplateRoutes, { db: options.dbClient.db });
+  await app.register(dailyContextRoutes, { db: options.dbClient.db });
 
   return app;
 }
