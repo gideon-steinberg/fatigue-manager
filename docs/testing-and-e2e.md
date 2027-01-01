@@ -14,7 +14,7 @@ Because 100% of Fatigue Manager is authored and maintained by Google Antigravity
 |---|---|---|---|
 | **Unit & Schema Tests (No DB)** | Vitest | Host / workspace (`pnpm test:unit`) | Zero-DB fast tests: shared Zod schemas (`packages/shared`), `Pacific/Auckland` DST transition & midnight-boundary date/time helpers (NZST `UTC+12` ↔ NZDT `UTC+13`), `en-NZ` formatting helpers, pure domain/serialization logic, and pure UI component tests. |
 | **API & DB Integration Tests** | Vitest + Fastify `.inject()` | Workspace against isolated ephemeral Docker PostgreSQL (`pnpm test:integration`) | Database-backed route & service tests against `fatigue_manager_test` (`tmpfs`, `127.0.0.1:5433`, via `scripts/run-integration.ps1`): route validation, error envelopes, PostgreSQL constraints & triggers, transactional event conversion, Drizzle migrations + `views.sql` calculations, `fatigue_readonly` grants, and CSV/JSON export queries. |
-| **End-to-End (E2E) Browser Tests** | **Playwright** (Chromium desktop `1440×900`) | **Dedicated Playwright Docker container** against an **isolated ephemeral Docker Compose test stack** (`pnpm test:e2e`) | Full-stack user journeys, persistence across page reloads, real Nginx reverse-proxy behavior, strict runtime hygiene, and end-to-end UI analytics verification. |
+| **End-to-End (E2E) Browser Tests** | **Playwright** (Chromium desktop `1920×1080`) | **Dedicated Playwright Docker container** against an **isolated ephemeral Docker Compose test stack** (`pnpm test:e2e`) | Full-stack user journeys, persistence across page reloads, real Nginx reverse-proxy behavior, strict runtime hygiene, and end-to-end UI analytics verification. |
 
 ---
 
@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph TestStack["Isolated E2E Stack (Project: fatigue-e2e) — EPHEMERAL"]
         subgraph E2ENet["Docker Network: fatigue-e2e-net"]
-            PW["playwright container\nmcr.microsoft.com/playwright\nChromium 1440x900"]
+            PW["playwright container\nmcr.microsoft.com/playwright\nChromium 1920x1080"]
             TestWeb["web container\nBuilt Nginx + Vite SPA\n(internal :80, host 127.0.0.1:8081)"]
             TestApi["api container\nBuilt Fastify + Drizzle\n(internal :3001)"]
             TestDb[("postgres container\nPostgreSQL 18 (tmpfs)\nDB: fatigue_manager_test")]
@@ -73,7 +73,7 @@ Playwright executes entirely inside a dedicated Docker container (`tests/e2e/Doc
 | Aspect | Specification | Rationale |
 |---|---|---|
 | **Base Image** | `mcr.microsoft.com/playwright:v<exact-version>-noble` | Pre-bundles Chromium and all OS dependencies; **version tag MUST match** `@playwright/test` in `tests/e2e/package.json` to prevent browser-binary mismatch errors. |
-| **Browser & Viewport** | Chromium desktop only, fixed `1440×900` viewport, headless | Matches NFR-4 (desktop Google Chrome only) and keeps Antigravity verification fast and deterministic. |
+| **Browser & Viewport** | Chromium desktop only, fixed `1920×1080` viewport, headless | Matches NFR-4 (desktop Google Chrome only) and keeps Antigravity verification fast and deterministic. |
 | **Shared Memory** | `ipc: host` or `shm_size: "1gb"` on the `playwright` service | Prevents Chromium tab crashes caused by Docker's default 64 MB `/dev/shm` limit. |
 | **Parallelism** | `workers: 1`, `fullyParallel: false` | Single-user app with singleton `user_settings` and shared test DB; sequential execution eliminates cross-test database races while staying fast. |
 | **Retries** | `retries: 0` locally (or max `1` only if explicitly enabled) | Surfacing flakes immediately prevents masking race conditions in an AI-maintained codebase. |
@@ -192,6 +192,6 @@ When a Playwright test fails:
 ## 8. Explicit E2E Scope Boundaries (v1)
 
 To keep the suite fast, deterministic, and low-maintenance for an AI-maintained personal app, the following are intentionally **out of scope for v1** (and can be layered on later without architectural changes):
-- **Cross-browser matrix (Firefox / WebKit):** Out of scope per NFR-4 — desktop Google Chrome (verified via Chromium `1440×900`) is the only browser requiring testing or consideration.
+- **Cross-browser matrix (Firefox / WebKit):** Out of scope per NFR-4 — desktop Google Chrome (verified via Chromium `1920×1080`) is the only browser requiring testing or consideration.
 - **Pixel-level visual regression snapshots (`toHaveScreenshot()`):** Omitted in v1 to avoid brittle font/rendering diffs across Chromium upgrades.
 - **Automated accessibility audit runner (`@axe-core/playwright`):** Omitted in v1; basic keyboard/label hygiene is still encouraged via semantic Playwright locators (`getByRole`, `getByLabel`).

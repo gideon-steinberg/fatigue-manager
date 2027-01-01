@@ -14,7 +14,7 @@ At the same time, the application stores the user's real personal health logs in
 
 ## Decision
 
-1. **Use Playwright (Chromium Desktop `1440×900`, `Pacific/Auckland`, `en-NZ`)** as the automated end-to-end test framework (matching NFR-4 and NFR-12).
+1. **Use Playwright (Chromium Desktop `1920×1080`, `Pacific/Auckland`, `en-NZ`)** as the automated end-to-end test framework (matching NFR-4 and NFR-12).
 2. **Run Playwright Inside a Dedicated Docker Container** (`mcr.microsoft.com/playwright` pinned to the exact `@playwright/test` version in `tests/e2e/package.json`) so no browser binaries or OS dependencies need to be installed on the Windows host.
 3. **Run Against an Isolated Ephemeral Docker Compose Test Stack** (`docker-compose.test.yml` launched under project name `-p fatigue-e2e`):
    - Builds and runs the real `web` (Nginx + Vite SPA) and `api` (Fastify + Drizzle migrations) containers.

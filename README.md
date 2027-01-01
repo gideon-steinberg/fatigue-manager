@@ -55,5 +55,5 @@ A personal, locally hosted desktop web application for logging daily fatigue, ca
 - **Database:** PostgreSQL + Drizzle ORM + dedicated read-only analytical views
 - **Runtime:** Local Docker Compose (`127.0.0.1` only, no external network exposure, no auth): `docker-compose.yml` for daily use (`fatigue_pgdata` on `127.0.0.1:8080`, updated via container rebuild + `F5`) and an isolated `docker-compose.test.yml` stack (`-p fatigue-e2e`, ephemeral `tmpfs` DB on `127.0.0.1:8081`) so development verification and E2E tests never touch personal data
 - **Timezone & Locale:** Fixed to New Zealand (`Pacific/Auckland`, automatically handling NZST/NZDT daylight saving transitions) and New Zealand locale (`en-NZ`, never `en-US`)
-- **Testing & E2E:** Vitest + Fastify `.inject()` + containerized Playwright E2E suite (Chromium desktop `1440×900`, `Pacific/Auckland`, `en-NZ`, against an isolated ephemeral Docker Compose test stack)
+- **Testing & E2E:** Vitest + Fastify `.inject()` + containerized Playwright E2E suite (Chromium desktop `1920×1080`, `Pacific/Auckland`, `en-NZ`, against an isolated ephemeral Docker Compose test stack)
 - **Authoring Model:** 100% authored and maintained via Google Antigravity

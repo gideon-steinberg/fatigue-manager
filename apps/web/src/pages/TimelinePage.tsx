@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useMemo, useState } from 'react';
 import {
   Calendar,
   ChevronLeft,
@@ -45,7 +44,6 @@ import { ConvertEventModal } from '../components/ConvertEventModal';
 import { buildSortedDayFeed } from '../components/dayFeedSort';
 import { EditActivityModal } from '../components/EditActivityModal';
 import { EditFatigueModal } from '../components/EditFatigueModal';
-import type { LayoutOutletContext } from '../components/Layout';
 import { TimelineDayChart } from '../components/TimelineDayChart';
 import type { ChartTimeWindowMode } from '../components/timelineDayChartModel';
 import { useToast } from '../components/ToastProvider';
@@ -56,19 +54,11 @@ type TimelineViewMode = 'list' | 'chart';
 export function TimelinePage() {
   const todayNz = getNzDateString();
   const { showToast } = useToast();
-  const layoutContext = useOutletContext<LayoutOutletContext | null>();
 
   const [viewMode, setViewMode] = useState<TimelineViewMode>('list');
   const [mode, setMode] = useState<TimelineMode>('week');
   const [anchorDate, setAnchorDate] = useState<string>(todayNz);
   const [chartTimeWindowMode, setChartTimeWindowMode] = useState<ChartTimeWindowMode>('daytime');
-
-  useEffect(() => {
-    layoutContext?.setWideLayout(viewMode === 'chart');
-    return () => {
-      layoutContext?.setWideLayout(false);
-    };
-  }, [layoutContext, viewMode]);
 
   const isSingleDay = viewMode === 'chart' || mode === 'day';
 

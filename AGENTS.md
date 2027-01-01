@@ -19,7 +19,7 @@ This repository is 100% authored and maintained by Google Antigravity. Before ma
 ## Hard Architectural Invariants
 
 1. **Local-Only, No Auth (ADR-003, NFR-2, NFR-3):** Bind host ports strictly to `127.0.0.1` (never `0.0.0.0`). Never add login/auth layers.
-2. **Desktop Google Chrome Only (NFR-4):** Only target desktop Google Chrome (`1440×900` Chromium in Playwright). Do not add cross-browser or mobile compatibility hacks.
+2. **Desktop Google Chrome Only (NFR-4):** Only target desktop Google Chrome (`1920×1080` Chromium in Playwright). Do not add cross-browser or mobile compatibility hacks.
 3. **Fixed New Zealand Timezone & Locale (NFR-12):**
    - Always use `APP_TIMEZONE = 'Pacific/Auckland'` and `APP_LOCALE = 'en-NZ'` from `@fatigue/shared`.
    - Never use `en-US`, raw UTC date slicing (`toISOString().slice(0, 10)`), or hardcoded `+12`/`+13` offsets.

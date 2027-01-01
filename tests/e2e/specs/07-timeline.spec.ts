@@ -393,16 +393,17 @@ test.describe('Phase 3 & 3.1 — Unified Timeline List & Single-Day Chart (FR-5.
     await expect(page.getByTestId('timeline-view-chart')).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByTestId('timeline-mode-week')).toBeVisible();
 
-    // 2. Jump to Monday and switch to Chart mode -> Day | 7-Day Week selector hides & wide layout activates
+    // 2. Jump to Monday and switch to Chart mode -> Day | 7-Day Week selector hides while container keeps consistent wide width
     await page.getByTestId('timeline-date-picker').fill(weekMonday);
-    await expect(page.getByTestId('layout-content-container')).toHaveAttribute(
-      'data-wide',
-      'false',
-    );
+    const listContainerBox = await page.getByTestId('layout-content-container').boundingBox();
+    expect(listContainerBox).not.toBeNull();
+    expect(listContainerBox!.width).toBeGreaterThanOrEqual(1500);
     await page.getByTestId('timeline-view-chart').click();
 
     await expect(page.getByTestId('timeline-view-chart')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('layout-content-container')).toHaveAttribute('data-wide', 'true');
+    const chartContainerBox = await page.getByTestId('layout-content-container').boundingBox();
+    expect(chartContainerBox).not.toBeNull();
+    expect(Math.abs(chartContainerBox!.width - listContainerBox!.width)).toBeLessThanOrEqual(2);
     await expect(page.getByTestId('timeline-mode-day')).toHaveCount(0);
     await expect(page.getByTestId('timeline-mode-week')).toHaveCount(0);
     await expect(page.getByTestId('timeline-day-chart')).toBeVisible();
@@ -555,16 +556,15 @@ test.describe('Phase 3 & 3.1 — Unified Timeline List & Single-Day Chart (FR-5.
     await page.getByRole('button', { name: 'Light mode' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-    // 10. Step Prev back to Monday and switch back to List via Untimed strip button -> restores 7-Day Week selector & standard container width
+    // 10. Step Prev back to Monday and switch back to List via Untimed strip button -> restores 7-Day Week selector with consistent wide width
     await page.getByTestId('timeline-prev').click();
     await expect(page.getByTestId('timeline-date-picker')).toHaveValue(weekMonday);
     await page.getByTestId('timeline-chart-switch-to-list').click();
 
     await expect(page.getByTestId('timeline-view-list')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('layout-content-container')).toHaveAttribute(
-      'data-wide',
-      'false',
-    );
+    const restoredListBox = await page.getByTestId('layout-content-container').boundingBox();
+    expect(restoredListBox).not.toBeNull();
+    expect(restoredListBox!.width).toBeGreaterThanOrEqual(1500);
     await expect(page.getByTestId('timeline-mode-week')).toBeVisible();
     await expect(page.getByTestId('timeline-mode-week')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId(`timeline-day-${weekMonday}`)).toBeVisible();

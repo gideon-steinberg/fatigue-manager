@@ -48,6 +48,16 @@ test.describe('Phase 0 smoke and application shell', () => {
       await page.getByRole('link', { name: route.link, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${route.path === '/' ? '/$' : `${route.path}$`}`));
       await expect(page.getByRole('heading', { name: route.heading, exact: true })).toBeVisible();
+
+      // App-wide wide desktop container (~1600px on 1920x1080) with zero horizontal overflow
+      const containerBox = await page.getByTestId('layout-content-container').boundingBox();
+      expect(containerBox).not.toBeNull();
+      expect(containerBox!.width).toBeGreaterThanOrEqual(1500);
+      expect(containerBox!.width).toBeLessThanOrEqual(1600);
+      const hasHorizontalOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(hasHorizontalOverflow).toBe(false);
     }
 
     // Verify Settings shows healthy API connection via Nginx /api proxy

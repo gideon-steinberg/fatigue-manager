@@ -22,6 +22,7 @@ describe('Phase 1.5 Web Application', () => {
     renderAt('/');
 
     expect(screen.getByRole('heading', { name: 'Log' })).toBeInTheDocument();
+    expect(screen.getByTestId('layout-content-container')).toHaveClass('max-w-[1600px]');
     expect(screen.getByTestId('quick-fatigue-card')).toBeInTheDocument();
     expect(screen.getByTestId('quick-activity-card')).toBeInTheDocument();
 
@@ -139,20 +140,20 @@ describe('Phase 1.5 Web Application', () => {
     expect(dayBtn).toHaveAttribute('aria-pressed', 'true');
     expect(weekBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // Switch to Chart mode -> Day | 7-Day Week hidden, single-day navigation active, wide layout enabled
+    // Switch to Chart mode -> Day | 7-Day Week hidden, single-day navigation active, wide container stays consistent
     fireEvent.click(chartBtn);
     expect(chartBtn).toHaveAttribute('aria-pressed', 'true');
     expect(listBtn).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('layout-content-container')).toHaveAttribute('data-wide', 'true');
+    expect(screen.getByTestId('layout-content-container')).toHaveClass('max-w-[1600px]');
     expect(screen.queryByTestId('timeline-mode-day')).not.toBeInTheDocument();
     expect(screen.queryByTestId('timeline-mode-week')).not.toBeInTheDocument();
     expect(screen.getByTestId('timeline-prev')).toHaveAttribute('aria-label', 'Previous day');
     expect(screen.getByTestId('timeline-next')).toHaveAttribute('aria-label', 'Next day');
 
-    // Switch back to List mode -> Day | 7-Day Week restored cleanly and standard width restored
+    // Switch back to List mode -> Day | 7-Day Week restored cleanly with same app-wide container width
     fireEvent.click(listBtn);
     expect(listBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('layout-content-container')).toHaveAttribute('data-wide', 'false');
+    expect(screen.getByTestId('layout-content-container')).toHaveClass('max-w-[1600px]');
     expect(screen.getByTestId('timeline-mode-day')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('timeline-today')).toBeInTheDocument();
     expect(screen.getByTestId('timeline-date-picker')).toBeInTheDocument();

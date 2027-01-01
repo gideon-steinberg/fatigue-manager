@@ -13,7 +13,7 @@ export default defineConfig({
   outputDir: 'test-results',
   use: {
     baseURL: process.env.E2E_BASE_URL ?? 'http://fatigue-web',
-    viewport: { width: 1440, height: 900 },
+    viewport: { width: 1920, height: 1080 },
     timezoneId: 'Pacific/Auckland',
     locale: 'en-NZ',
     trace: 'retain-on-failure',
@@ -25,7 +25,7 @@ export default defineConfig({
       name: 'chromium-desktop',
       use: {
         ...devices['Desktop Chrome'],
-        viewport: { width: 1440, height: 900 },
+        viewport: { width: 1920, height: 1080 },
         timezoneId: 'Pacific/Auckland',
         locale: 'en-NZ',
         acceptDownloads: true,

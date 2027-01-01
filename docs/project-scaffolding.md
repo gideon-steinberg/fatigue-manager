@@ -92,7 +92,7 @@ Fatigue Manager/
 │           └── styles/              # Calm light/dark design tokens
 │
 ├── tests/
-│   └── e2e/                         # Containerized Playwright E2E suite (Chromium desktop 1440x900)
+│   └── e2e/                         # Containerized Playwright E2E suite (Chromium desktop 1920x1080)
 │       ├── Dockerfile               # Pinned mcr.microsoft.com/playwright image matching @playwright/test
 │       ├── package.json             # @playwright/test + pg (for ephemeral test DB reset/seeding)
 │       ├── tsconfig.json
@@ -136,7 +136,7 @@ Launched strictly under a separate Compose project (`-p fatigue-e2e`) using the 
 | `postgres` | `postgres:18-alpine` | `127.0.0.1:5433:5432` (loopback-only for `pnpm test:integration`; Playwright/API use internal `:5432`) | — | `tmpfs` storage on `/var/lib/postgresql` (ephemeral, **never** mounts `fatigue_pgdata`), DB `fatigue_manager_test`, `TZ=Pacific/Auckland`, `PGTZ=Pacific/Auckland`, same `01-create-readonly-role.sh` init mount, `pg_isready` healthcheck |
 | `api` | Built from `apps/api/Dockerfile` | Internal `:3001` | `postgres` (`service_healthy`) | `TZ=Pacific/Auckland`, production image running startup Drizzle migrations + `views.sql` against `fatigue_manager_test`, `/api/v1/health` healthcheck |
 | `web` | Built from `apps/web/Dockerfile` | `127.0.0.1:8081:80` (always mapped for optional manual preview / debug inspection; Playwright uses internal alias `http://fatigue-web`) | `api` (`service_healthy`) | `TZ=Pacific/Auckland`, production Nginx + Vite SPA bundle proxying `/api/*` to `api:3001`, network alias `fatigue-web` (prevents Chromium HSTS auto-upgrade on bare `web`), explicit Docker `healthcheck` probing `http://127.0.0.1/` |
-| `playwright` | `mcr.microsoft.com/playwright:v1.66.1-noble` (`tests/e2e/Dockerfile`) | None | `web` (`service_healthy`) | Chromium desktop `1440×900`, `TZ=Pacific/Auckland`, Playwright `timezoneId: 'Pacific/Auckland'` + `locale: 'en-NZ'`, `shm_size: "1gb"`, `E2E_BASE_URL=http://fatigue-web`, bind mounts for `./tests/e2e/test-results`, `./tests/e2e/playwright-report`, and read-only `specs/`/`fixtures/`/`playwright.config.ts` |
+| `playwright` | `mcr.microsoft.com/playwright:v1.66.1-noble` (`tests/e2e/Dockerfile`) | None | `web` (`service_healthy`) | Chromium desktop `1920×1080`, `TZ=Pacific/Auckland`, Playwright `timezoneId: 'Pacific/Auckland'` + `locale: 'en-NZ'`, `shm_size: "1gb"`, `E2E_BASE_URL=http://fatigue-web`, bind mounts for `./tests/e2e/test-results`, `./tests/e2e/playwright-report`, and read-only `specs/`/`fixtures/`/`playwright.config.ts` |
 
 *(See [Testing & E2E](testing-and-e2e.md) and [ADR-005](adrs/005-containerized-playwright-e2e-testing.md) for full details.)*
 
